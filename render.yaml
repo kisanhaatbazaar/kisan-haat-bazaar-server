@@ -1,0 +1,19 @@
+# Render blueprint — deploy from the Render dashboard with your own account.
+# NOTE: the free web-service tier has an EPHEMERAL filesystem: the SQLite
+# database and uploaded photos are LOST on every restart/redeploy unless you
+# attach a persistent disk (paid) or move to a VPS. See README.md.
+services:
+  - type: web
+    name: kisan-haat-bazaar
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: PRIVACY_DEVELOPER
+        sync: false
+      - key: PRIVACY_EMAIL
+        sync: false
+      - key: PRIVACY_DATE
+        sync: false
