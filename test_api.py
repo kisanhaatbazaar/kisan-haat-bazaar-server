@@ -59,6 +59,28 @@ def main():
         code, body = call("GET", "/privacy")
         check("privacy page (Nepali, mentions chat storage)",
               code == 200 and "गोपनीयता नीति" in body and "मेसेज" in body)
+        check("privacy mentions call/Jitsi + mic/camera",
+              "Jitsi" in body and "माइक्रोफोन" in body)
+
+        code, body = call("GET", "/")
+        check("website root serves Nepali HTML",
+              code == 200 and "<title>किसान हाट बजार" in body
+              and 'name="description"' in body
+              and 'rel="canonical"' in body
+              and "https://kisan-haat-bazaar.onrender.com/" in body
+              and "आफ्नो विज्ञापन हाल्नुहोस्" in body)
+        check("website has all 77 districts + chat/call UI",
+              "कञ्चनपुर" in body and "ताप्लेजुङ" in body
+              and "भ्वाइस कल" in body and "भिडियो कल" in body)
+        code, body = call("GET", "/robots.txt")
+        check("robots.txt ok",
+              code == 200 and "User-agent: *" in body
+              and "sitemap.xml" in body)
+        code, body = call("GET", "/sitemap.xml")
+        check("sitemap.xml ok",
+              code == 200 and "<urlset" in body
+              and "https://kisan-haat-bazaar.onrender.com/" in body
+              and "/privacy" in body)
 
         # 1x1 PNG
         png = base64.b64encode(base64.b64decode(
@@ -194,6 +216,35 @@ def main():
         check("admin sees chat report",
               len(json.loads(body)["chatReports"]) == 1)
 
+        # Voice/video call invites (Jitsi room via chat message).
+        code, body = call("POST", f"/api/conversations/{cid}/call",
+                          {"type": "video"}, headers=buyer)
+        call_data = json.loads(body)
+        check("buyer starts video call",
+              code == 201 and call_data["type"] == "video"
+              and call_data["room"].startswith("kisanhaat-")
+              and len(call_data["room"]) >= 40
+              and f"[call:video:{call_data['room']}]"
+                  in call_data["message"]["body"])
+        code, body = call("GET", f"/api/conversations/{cid}/messages",
+                          headers=seller)
+        check("seller sees call invite message",
+              any("[call:video:" in m["body"]
+                  for m in json.loads(body)["messages"]))
+        code, body = call("POST", f"/api/conversations/{cid}/call",
+                          {"type": "voice"}, headers=seller)
+        check("seller starts voice call",
+              code == 201 and json.loads(body)["type"] == "voice")
+        code, _ = call("POST", f"/api/conversations/{cid}/call",
+                       {"type": "video"}, headers=stranger)
+        check("third party cannot start call", code == 403)
+        code, _ = call("POST", f"/api/conversations/{cid}/call",
+                       {"type": "hologram"}, headers=buyer)
+        check("bad call type rejected", code == 400)
+        code, _ = call("POST", "/api/conversations/nope123/call",
+                       {"type": "voice"}, headers=buyer)
+        check("call on missing conversation 404", code == 404)
+
         # Rate limit: 60 messages/hour/IP, then 429.
         codes = [call("POST", f"/api/conversations/{cid}/messages",
                       {"body": f"मेसेज {i}"}, headers=buyer)[0]
@@ -205,6 +256,9 @@ def main():
         code, _ = call("POST", f"/api/conversations/{cid}/messages",
                        {"body": "अझै छ?"}, headers=buyer)
         check("send after block rejected", code == 403)
+        code, _ = call("POST", f"/api/conversations/{cid}/call",
+                       {"type": "voice"}, headers=buyer)
+        check("call after block rejected", code == 403)
 
         code, _ = call("DELETE", f"/api/listings/{lid}",
                        headers={"X-Owner-Token": "wrong-token"})

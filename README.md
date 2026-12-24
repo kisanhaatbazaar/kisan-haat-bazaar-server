@@ -25,6 +25,9 @@ library only, SQLite storage, no external dependencies.
 | POST | `/api/conversations/:id/messages` | मेसेज पठाउने |
 | POST | `/api/conversations/:id/block` | कुराकानी बन्द गर्ने |
 | POST | `/api/conversations/:id/report` | कुराकानी रिपोर्ट गर्ने |
+| POST | `/api/conversations/:id/call` | भ्वाइस/भिडियो कल निम्तो (`type: voice\|video`) — अनुमान गर्न नसकिने Jitsi कोठा बनाई च्याटमा निम्तो मेसेज हाल्छ |
+| GET | `/` | सार्वजनिक वेबसाइट (नेपाली किनबेच UI, SEO सहित) |
+| GET | `/robots.txt`, `/sitemap.xml` | Google खोजका लागि |
 
 विज्ञापन हाल्दा सर्भरले `ownerToken` एकपटक दिन्छ — एपले त्यो फोनमा राख्छ,
 पछि आफ्नो विज्ञापन हटाउन त्यही चाहिन्छ। सर्भरमा token को hash मात्र रहन्छ।
@@ -48,7 +51,7 @@ token बनाउँछ (`X-User-Token`, सर्भरमा hash मात�
 ```sh
 cd server
 python3 server.py            # http://localhost:8000
-python3 test_api.py          # पूरा परीक्षण (४४ जाँच, च्याटसहित)
+python3 test_api.py          # पूरा परीक्षण (५६ जाँच, च्याट/कल/वेबसाइटसहित)
 ```
 
 ## Settings (environment variables)
@@ -99,11 +102,30 @@ docker run -d --restart unless-stopped -p 8000:8000 \
 ```
 त्यसपछि Caddy/Nginx बाट HTTPS जोड्नुहोस् (Play Store एपलाई HTTPS चाहिन्छ)।
 
+## भ्वाइस/भिडियो कल र वेबसाइट
+
+**कल:** किन्ने↔बेच्ने कल Jitsi Meet (meet.jit.si) बाट चल्छ — निःशुल्क,
+खाता चाहिँदैन, र मोबाइल नेटवर्कमा चाहिने TURN पनि त्यसैले दिन्छ। आफ्नै
+WebRTC बनाउँदा ठूलो native library, signaling र सशुल्क TURN चाहिने भएकाले
+यो बाटो रोजिएको हो। सर्भरले कलका दुई पक्ष मात्र हुन् भनेर जाँची अनुमान
+गर्न नसकिने कोठा बनाउँछ र च्याटमा निम्तो हाल्छ; आवाज/भिडियो सर्भरमा
+रहँदैन, रेकर्ड हुँदैन, तर Jitsi (तेस्रो पक्ष) मार्फत जान्छ — गोपनीयता
+पेजमा लेखिएको छ। **सीमा:** push notification छैन, त्यसैले एप/वेबसाइट
+नखोलेसम्म कलको घण्टी बज्दैन; अर्को पक्षले च्याट निम्तोबाट जोडिनुपर्छ।
+
+**वेबसाइट:** `/` मा यही API प्रयोग गर्ने नेपाली वेबसाइट छ — खोज/जिल्ला/
+वर्ग छान्ने, विवरण, फोटोसहित विज्ञापन हाल्ने, फोन/WhatsApp, च्याट र कल।
+नमुना विज्ञापन वेबसाइटमा देखाइँदैन (वास्तविक विज्ञापन मात्र); नमुना एपमा
+मात्र छन्। SEO: Nepali title/meta, Open Graph, canonical, `/robots.txt`,
+`/sitemap.xml`। **Google मा देखिन** Search Console मा साइट प्रमाणित गरी
+sitemap पठाउनुपर्छ (प्रयोगकर्ताको Google खाता चाहिन्छ) र त्यसपछि पनि
+index हुन दिनदेखि हप्तासम्म लाग्न सक्छ — यो सर्भरले मात्र गर्न सक्दैन।
+
 ## अझै बाँकी / सीमा (Not production-hardened yet)
 
 - प्रयोगकर्ता खाता / OTP login छैन — विज्ञापन हाल्न token मात्र छ, त्यसैले
   नक्कली विज्ञापन रोक्न rate limit र रिपोर्ट/लुकाउने व्यवस्था मात्र छ।
 - Moderation dashboard छैन — रिपोर्ट API बाट मात्र हेर्न मिल्छ।
 - Backup व्यवस्था छैन — `data/` फोल्डरको नियमित backup आफैँ गर्नुपर्छ।
-- च्याटमा push notification छैन (polling मात्र) र खाता/OTP छैन —
+- च्याट/कलमा push notification छैन (polling मात्र) — कलको घण्टी एप बन्द हुँदा बज्दैन र खाता/OTP छैन —
   फोन हराए/एप हटाए पुराना कुराकानी फर्किँदैनन्।

@@ -332,6 +332,343 @@ CONV_SELECT = (
 # Privacy page (Nepali; placeholders until env vars are set)
 # --------------------------------------------------------------------------
 
+# --------------------------------------------------------------------------
+# Public website (served at /) — same API as the Android app.
+# Nepali marketplace UI: browse/search/filter, detail, post with photo,
+# phone/WhatsApp, and buyer<->seller chat + voice/video call invites.
+# Identity without accounts, same as the app: buyer token + owner tokens
+# live in the browser's localStorage.
+# --------------------------------------------------------------------------
+
+SITE_URL = os.environ.get("SITE_URL", "https://kisan-haat-bazaar.onrender.com")
+
+
+def robots_txt():
+    return ("User-agent: *\nAllow: /\nDisallow: /api/\n"
+            f"Sitemap: {SITE_URL}/sitemap.xml\n")
+
+
+def sitemap_xml():
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            f'<url><loc>{SITE_URL}/</loc><changefreq>daily</changefreq>'
+            '<priority>1.0</priority></url>\n'
+            f'<url><loc>{SITE_URL}/privacy</loc><changefreq>monthly</changefreq>'
+            '<priority>0.3</priority></url>\n</urlset>\n')
+
+
+def home_html():
+    page = _HOME_HTML
+    page = page.replace("__SITE_URL__", SITE_URL)
+    page = page.replace("__DISTRICTS_JSON__",
+                        json.dumps(DISTRICTS, ensure_ascii=False))
+    page = page.replace("__CATEGORIES_JSON__",
+                        json.dumps(CATEGORIES, ensure_ascii=False))
+    page = page.replace("__UNITS_JSON__",
+                        json.dumps(UNITS, ensure_ascii=False))
+    return page
+
+
+_HOME_HTML = r"""<!DOCTYPE html>
+<html lang="ne">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>किसान हाट बजार — नेपालभर कृषि सामान किनबेच</title>
+<meta name="description" content="किसान हाट बजार: नेपालका सबै ७७ जिल्लामा तरकारी, फलफूल, अन्न-दाल, बीउ, मल, पशुपन्छी र मेसिन किनबेच गर्नुहोस्। दररेट हेरेर फोन, WhatsApp, च्याट वा भ्वाइस/भिडियो कलमा सिधै सम्पर्क गर्नुहोस्।">
+<link rel="canonical" href="__SITE_URL__/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="किसान हाट बजार">
+<meta property="og:title" content="किसान हाट बजार — नेपालभर कृषि सामान किनबेच">
+<meta property="og:description" content="सबै ७७ जिल्लामा कृषि सामान किनबेच। दररेट हेरेर सिधै सम्पर्क गर्नुहोस्।">
+<meta property="og:url" content="__SITE_URL__/">
+<meta property="og:locale" content="ne_NP">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","name":"किसान हाट बजार","url":"__SITE_URL__/","inLanguage":"ne"}
+</script>
+<style>
+*{box-sizing:border-box}body{font-family:sans-serif;margin:0;background:#fff8e1;color:#222}
+header{background:#1b5e20;color:#fff;padding:22px 16px;text-align:center}
+header h1{margin:0;font-size:32px}header p{margin:6px 0 0;color:#c8e6c9}
+main{max-width:1000px;margin:0 auto;padding:14px}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.controls input,.controls select{padding:11px;border:1px solid #bbb;border-radius:10px;font-size:16px;background:#fff}
+.controls input[type=search]{flex:2;min-width:180px}.controls select{flex:1;min-width:140px}
+button{background:#43a047;color:#fff;border:0;border-radius:10px;padding:11px 16px;font-size:16px;cursor:pointer}
+button.secondary{background:#fff;color:#1b5e20;border:1px solid #43a047}
+button.danger{background:#c62828}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.card{background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.12);cursor:pointer}
+.card img{width:100%;height:150px;object-fit:cover;display:block;background:#e8f5e9}
+.card .emoji{height:150px;display:flex;align-items:center;justify-content:center;font-size:64px;background:linear-gradient(135deg,#43a047,#1b5e20)}
+.card .body{padding:12px}.price{color:#1b5e20;font-weight:bold;font-size:18px}
+.badge{display:inline-block;background:#ffc107;color:#000;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:bold}
+.type{font-size:13px;color:#555}.muted{color:#666}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:14px;z-index:10}
+.modal.open{display:flex}.sheet{background:#fff;border-radius:16px;max-width:560px;width:100%;padding:18px;margin:auto}
+.sheet img{width:100%;max-height:300px;object-fit:cover;border-radius:12px}
+.sheet label{display:block;margin:10px 0 4px;font-weight:bold}
+.sheet input,.sheet select,.sheet textarea{width:100%;padding:11px;border:1px solid #bbb;border-radius:10px;font-size:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.row>*{flex:1;text-align:center}
+a.btn{background:#43a047;color:#fff;border-radius:10px;padding:11px 16px;text-decoration:none;display:inline-block}
+a.btn.wa{background:#25d366}
+#chatMsgs{max-height:300px;overflow:auto;border:1px solid #ddd;border-radius:12px;padding:10px;margin:10px 0;background:#fafafa}
+.msg{margin:6px 0;padding:8px 11px;border-radius:12px;max-width:82%;clear:both}
+.msg.me{background:#1b5e20;color:#fff;float:right}.msg.them{background:#eee;float:left}
+.clear{clear:both}
+footer{text-align:center;color:#666;padding:24px 12px}
+.notice{background:#fff3cd;border:1px solid #ffc107;border-radius:12px;padding:12px;margin:12px 0}
+</style>
+</head>
+<body>
+<header>
+<h1>🌾 किसान हाट बजार</h1>
+<p>नेपालभर कृषि सामान किनबेच — सबै ७७ जिल्ला</p>
+</header>
+<main>
+<div class="controls">
+<input type="search" id="q" placeholder="सामान खोज्नुहोस्… जस्तै: गोलभेँडा">
+<select id="type"><option value="">बेच्ने र किन्ने सबै</option>
+<option value="sell">बेच्ने सामान</option><option value="buy">किन्न खोजेको</option></select>
+<select id="category"><option value="">सबै वर्ग</option></select>
+<select id="district"><option value="">सबै जिल्ला (७७)</option></select>
+</div>
+<div class="row">
+<button id="postBtn">➕ आफ्नो विज्ञापन हाल्नुहोस्</button>
+<button id="chatsBtn" class="secondary">💬 मेरा कुराकानी</button>
+</div>
+<p id="status" class="muted">विज्ञापन ल्याउँदै…</p>
+<div class="grid" id="grid"></div>
+<noscript><div class="notice">विज्ञापन हेर्न ब्राउजरमा JavaScript चाहिन्छ।
+किसान हाट बजारमा नेपालका सबै ७७ जिल्लाका किसानले तरकारी, फलफूल, अन्न-दाल,
+बीउ, मल, पशुपन्छी र मेसिन किनबेच गर्न सक्छन्।</div></noscript>
+</main>
+<footer>किसान हाट बजार · <a href="/privacy">गोपनीयता नीति</a><br>
+<span class="muted">नमुना चिन्ह भएका विज्ञापन उदाहरण मात्र हुन्, त्यसमा सम्पर्क नम्बर छैन।</span></footer>
+
+<div class="modal" id="detailModal"><div class="sheet" id="detailSheet"></div></div>
+<div class="modal" id="postModal"><div class="sheet">
+<h2>आफ्नो विज्ञापन हाल्नुहोस्</h2>
+<label>बेच्ने कि किन्न खोजेको?</label>
+<select id="pType"><option value="sell">बेच्ने</option><option value="buy">किन्न खोजेको</option></select>
+<label>सामानको नाम *</label><input id="pTitle" maxlength="80" placeholder="जस्तै: ताजा गोलभेँडा">
+<label>वर्ग *</label><select id="pCategory"></select>
+<label>जिल्ला *</label><select id="pDistrict"></select>
+<label>दररेट (रु.) *</label><input id="pPrice" type="number" min="1" inputmode="numeric">
+<label>एकाइ *</label><select id="pUnit"></select>
+<label>विवरण</label><textarea id="pDesc" rows="3" maxlength="1000"></textarea>
+<label>तपाईंको नाम *</label><input id="pName" maxlength="60">
+<label>मोबाइल नम्बर *</label><input id="pMobile" inputmode="tel" placeholder="98XXXXXXXX">
+<label>WhatsApp नम्बर (फरक भए मात्र)</label><input id="pWhatsapp" inputmode="tel">
+<label>फोटो</label><input id="pPhoto" type="file" accept="image/*">
+<p class="muted">नाम र नम्बर विज्ञापनमा सबैले देख्छन्।</p>
+<div class="row"><button id="pSubmit">विज्ञापन हाल्नुहोस्</button>
+<button class="secondary" onclick="closeModal('postModal')">रद्द गर्नुहोस्</button></div>
+<p id="pError" style="color:#c62828"></p>
+</div></div>
+
+<div class="modal" id="chatModal"><div class="sheet">
+<h2 id="chatTitle">कुराकानी</h2>
+<div id="chatList"></div>
+<div id="chatBox" style="display:none">
+<div id="chatMsgs"></div><div class="clear"></div>
+<div class="row">
+<input id="chatInput" placeholder="मेसेज लेख्नुहोस्…" maxlength="1000" style="flex:3;padding:11px;border:1px solid #bbb;border-radius:10px;font-size:16px">
+<button id="chatSend">पठाउनुहोस्</button></div>
+<div class="row">
+<button id="voiceBtn">📞 भ्वाइस कल</button>
+<button id="videoBtn">🎥 भिडियो कल</button></div>
+<p class="muted">कल अर्को पक्षले च्याटमा आएको निम्तोबाट जोडिएपछि चल्छ।
+एप बन्द भए सूचना आउँदैन (push notification अझै छैन)।</p>
+</div>
+<div class="row"><button class="secondary" onclick="closeChat()">बन्द गर्नुहोस्</button></div>
+</div></div>
+
+<script>
+const DISTRICTS=__DISTRICTS_JSON__, CATEGORIES=__CATEGORIES_JSON__, UNITS=__UNITS_JSON__;
+const EMOJI={"तरकारी":"🥬","फलफूल":"🍎","अन्न-दाल":"🌾","बीउ":"🌱","मल":"🧺","पशुपन्छी":"🐄","मेसिन":"🚜","अन्य":"📦"};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function fillSelect(el,items){items.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;el.appendChild(o);});}
+fillSelect($("category"),CATEGORIES);fillSelect($("district"),DISTRICTS);
+fillSelect($("pCategory"),CATEGORIES);fillSelect($("pDistrict"),DISTRICTS);
+fillSelect($("pUnit"),UNITS);
+
+// Identity without accounts (same as app): tokens in localStorage.
+function userToken(){let t=localStorage.getItem("khb_user_token");
+ if(!t){t=crypto.randomUUID()+crypto.randomUUID();localStorage.setItem("khb_user_token",t);}return t;}
+function ownerTokens(){try{return JSON.parse(localStorage.getItem("khb_owner_tokens")||"{}");}catch(e){return{};}}
+function chatHeaders(){const h={"X-User-Token":userToken()};
+ const all=Object.values(ownerTokens());if(all.length)h["X-Owner-Tokens"]=all.join(",");return h;}
+
+let listings=[];
+async function load(){
+ const p=new URLSearchParams({limit:"100"});
+ if($("q").value.trim())p.set("q",$("q").value.trim());
+ if($("type").value)p.set("type",$("type").value);
+ if($("category").value)p.set("category",$("category").value);
+ if($("district").value)p.set("district",$("district").value);
+ $("status").textContent="विज्ञापन ल्याउँदै…";
+ try{
+  const r=await fetch("/api/listings?"+p);const d=await r.json();
+  listings=d.listings||[];
+  $("status").textContent=listings.length?listings.length+" वटा विज्ञापन भेटियो।":
+   "अहिले विज्ञापन छैन। पहिलो विज्ञापन तपाईं हाल्नुहोस्!";
+  $("grid").innerHTML=listings.map((l,i)=>`
+   <div class="card" onclick="showDetail(${i})">
+    ${l.photoUrl?`<img src="${esc(l.photoUrl)}" alt="${esc(l.title)}">`
+      :`<div class="emoji">${EMOJI[l.category]||"📦"}</div>`}
+    <div class="body">
+     ${l.isSample?'<span class="badge">नमुना</span>':""}
+     <div class="type">${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)}</div>
+     <strong>${esc(l.title)}</strong>
+     <div class="price">रु. ${esc(l.price)} / ${esc(l.unit)}</div>
+    </div></div>`).join("");
+ }catch(e){$("status").textContent="सर्भर पुगिएन, केही बेरपछि फेरि प्रयास गर्नुहोस्।";}
+}
+["q","type","category","district"].forEach(id=>{
+ $(id).addEventListener("input",()=>{clearTimeout(window._t);window._t=setTimeout(load,350);});});
+
+function closeModal(id){$(id).classList.remove("open");}
+document.querySelectorAll(".modal").forEach(m=>m.addEventListener("click",e=>{if(e.target===m)m.classList.remove("open");}));
+
+function showDetail(i){
+ const l=listings[i];const wa=(l.whatsapp||l.mobile||"").replace(/\D/g,"");
+ const waFull=wa.startsWith("977")?wa:"977"+wa;
+ $("detailSheet").innerHTML=`
+  ${l.photoUrl?`<img src="${esc(l.photoUrl)}" alt="${esc(l.title)}">`:""}
+  <h2>${esc(l.title)} ${l.isSample?'<span class="badge">नमुना</span>':""}</h2>
+  <p class="price">रु. ${esc(l.price)} / ${esc(l.unit)}</p>
+  <p>${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)} जिल्ला</p>
+  <p>${esc(l.description||"")}</p>
+  ${l.isSample?'<div class="notice">यो नमुना विज्ञापन हो, यसमा सम्पर्क नम्बर छैन र मेसेज/कल पनि गर्न मिल्दैन। आफ्नो सामान बेच्न विज्ञापन हाल्नुहोस्।</div>'
+   :`<p><strong>${esc(l.sellerName)}</strong><br>📱 ${esc(l.mobile)}</p>
+     <div class="row">
+      <a class="btn" href="tel:+977${esc(l.mobile)}">📞 फोन गर्नुहोस्</a>
+      <a class="btn wa" target="_blank" rel="noopener" href="https://wa.me/${waFull}">WhatsApp</a>
+     </div>
+     <div class="row"><button onclick="startChat('${esc(l.id)}','${esc(l.title).replace(/'/g,"")}')">💬 मेसेज / कल गर्नुहोस्</button></div>`}
+  <div class="row"><button class="secondary" onclick="closeModal('detailModal')">बन्द गर्नुहोस्</button></div>`;
+ $("detailModal").classList.add("open");
+}
+
+$("postBtn").onclick=()=>$("postModal").classList.add("open");
+function photoBase64(file){return new Promise(res=>{
+ if(!file)return res(null);
+ const img=new Image();const url=URL.createObjectURL(file);
+ img.onload=()=>{const s=Math.min(1,1280/Math.max(img.width,img.height));
+  const c=document.createElement("canvas");c.width=img.width*s;c.height=img.height*s;
+  c.getContext("2d").drawImage(img,0,0,c.width,c.height);
+  URL.revokeObjectURL(url);res(c.toDataURL("image/jpeg",0.82).split(",")[1]);};
+ img.onerror=()=>res(null);img.src=url;});}
+$("pSubmit").onclick=async()=>{
+ $("pError").textContent="";
+ const body={type:$("pType").value,title:$("pTitle").value.trim(),
+  category:$("pCategory").value,district:$("pDistrict").value,
+  price:Number($("pPrice").value),unit:$("pUnit").value,
+  description:$("pDesc").value.trim(),sellerName:$("pName").value.trim(),
+  mobile:$("pMobile").value.trim(),whatsapp:$("pWhatsapp").value.trim()};
+ const photo=await photoBase64($("pPhoto").files[0]);
+ if(photo)body.photoBase64=photo;
+ try{
+  const r=await fetch("/api/listings",{method:"POST",
+   headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.error||"विज्ञापन हाल्न सकिएन");
+  if(d.listing&&d.ownerToken){const t=ownerTokens();
+   t[d.listing.id]=d.ownerToken;
+   localStorage.setItem("khb_owner_tokens",JSON.stringify(t));}
+  localStorage.setItem("khb_name",body.sellerName);
+  closeModal("postModal");alert("विज्ञापन हालियो! धन्यवाद।");load();
+ }catch(e){$("pError").textContent=e.message;}
+};
+
+// ---- Chat + calls -------------------------------------------------------
+let activeConv=null,chatTimer=null,lastMsgId=0,myRole="buyer";
+async function api(path,opts={}){opts.headers={...(opts.headers||{}),...chatHeaders(),
+ "Content-Type":"application/json"};
+ const r=await fetch(path,opts);const d=await r.json().catch(()=>({}));
+ if(!r.ok)throw new Error(d.error||"सर्भर पुगिएन");return d;}
+async function startChat(listingId,title){
+ let name=localStorage.getItem("khb_name")||"";
+ if(!name){name=prompt("तपाईंको नाम लेख्नुहोस् (अर्को पक्षले देख्ने नाम):")||"";
+  if(!name.trim())return;localStorage.setItem("khb_name",name.trim());}
+ try{const d=await api(`/api/listings/${listingId}/conversations`,
+   {method:"POST",body:JSON.stringify({buyerName:name.trim()})});
+  closeModal("detailModal");openConversation(d.conversation);
+ }catch(e){alert(e.message);}
+}
+$("chatsBtn").onclick=async()=>{
+ $("chatModal").classList.add("open");$("chatBox").style.display="none";
+ $("chatTitle").textContent="मेरा कुराकानी";
+ try{const d=await api("/api/conversations");
+  $("chatList").innerHTML=d.conversations.length?d.conversations.map(c=>`
+   <div class="card" style="margin:8px 0" onclick='openConversation(${JSON.stringify(c).replace(/'/g,"&#39;")})'>
+    <div class="body"><strong>${esc(c.role==="seller"?c.buyerName:c.sellerName)}</strong>
+    ${c.unreadCount?`<span class="badge">${c.unreadCount} नयाँ</span>`:""}
+    <div class="type">${esc(c.listingTitle)}</div>
+    <div class="muted">${esc((c.lastMessage||"").replace(/\[call:[^\]]+\]/g,"📞 कल निम्तो"))}</div>
+    </div></div>`).join("")
+   :'<p class="muted">अहिलेसम्म कुराकानी छैन। विज्ञापन खोलेर “मेसेज / कल गर्नुहोस्” थिच्नुहोस्।</p>';
+ }catch(e){$("chatList").innerHTML='<p>'+esc(e.message)+"</p>";}
+};
+function openConversation(c){
+ activeConv=c;myRole=c.role;lastMsgId=0;
+ $("chatModal").classList.add("open");$("chatList").innerHTML="";
+ $("chatBox").style.display="block";
+ $("chatTitle").textContent=(c.role==="seller"?c.buyerName:c.sellerName)+" — "+c.listingTitle;
+ $("chatMsgs").innerHTML="";pollMsgs();
+ clearInterval(chatTimer);chatTimer=setInterval(pollMsgs,4000);
+}
+function closeChat(){clearInterval(chatTimer);activeConv=null;closeModal("chatModal");}
+const CALL_RE=/\[call:(voice|video):([A-Za-z0-9-]+)\]/;
+async function pollMsgs(){
+ if(!activeConv)return;
+ try{const d=await api(`/api/conversations/${activeConv.id}/messages?since=${lastMsgId}&limit=100`);
+  d.messages.forEach(m=>{lastMsgId=Math.max(lastMsgId,m.id);
+   const mine=m.senderRole===myRole;const invite=m.body.match(CALL_RE);
+   const text=m.body.replace(CALL_RE,"").trim();
+   const div=document.createElement("div");
+   div.className="msg "+(mine?"me":"them");
+   div.innerHTML=esc(text)+(invite?`<br><button style="margin-top:6px"
+     onclick="joinCall('${invite[1]}','${invite[2]}')">
+     ${mine?"कलमा फर्कनुहोस्":"📞 कलमा जोडिनुहोस्"}</button>`:"");
+   $("chatMsgs").appendChild(div);});
+  if(d.messages.length){const b=$("chatMsgs");b.scrollTop=b.scrollHeight;
+   const clear=document.createElement("div");clear.className="clear";b.appendChild(clear);}
+ }catch(e){/* keep polling */}
+}
+$("chatSend").onclick=async()=>{
+ const body=$("chatInput").value.trim();if(!body||!activeConv)return;
+ try{await api(`/api/conversations/${activeConv.id}/messages`,
+   {method:"POST",body:JSON.stringify({body})});
+  $("chatInput").value="";pollMsgs();
+ }catch(e){alert(e.message);}
+};
+async function startCall(type){
+ if(!activeConv)return;
+ try{const d=await api(`/api/conversations/${activeConv.id}/call`,
+   {method:"POST",body:JSON.stringify({type})});
+  pollMsgs();joinCall(type,d.room);
+ }catch(e){alert(e.message);}
+}
+function joinCall(type,room){
+ const name=encodeURIComponent(localStorage.getItem("khb_name")||"किसान हाट बजार");
+ const videoMuted=type==="video"?"false":"true";
+ window.open(`https://meet.jit.si/${room}#config.prejoinPageEnabled=false`+
+  `&config.startWithVideoMuted=${videoMuted}&config.startWithAudioMuted=false`+
+  `&config.disableDeepLinking=true&userInfo.displayName=%22${name}%22`,"_blank");
+}
+$("voiceBtn").onclick=()=>startCall("voice");
+$("videoBtn").onclick=()=>startCall("video");
+load();
+</script>
+</body>
+</html>
+"""
+
+
 def privacy_html():
     developer = os.environ.get("PRIVACY_DEVELOPER", "[विकासकर्ताको नाम]")
     email = os.environ.get("PRIVACY_EMAIL", "[तपाईंको इमेल]")
@@ -352,7 +689,9 @@ def privacy_html():
 <li>जिल्ला</li><li>विज्ञापनका फोटो र विवरण (सामानको नाम, दररेट आदि)</li>
 <li>एपभित्र किन्ने र बेच्नेले एक-अर्कालाई पठाएका मेसेज (च्याट) र मेसेज
 पठाउँदा देखिने नाम — यी मेसेज सर्भरमा सुरक्षित रहन्छन्, ताकि दुवै पक्षले
-कुराकानी हेर्न सकून्</li></ul>
+कुराकानी हेर्न सकून्</li>
+<li>भ्वाइस/भिडियो कल गर्दा माइक्रोफोन र क्यामेरा (भिडियो कलमा मात्र) —
+कलको आवाज/भिडियो हाम्रो सर्भरमा रहँदैन र रेकर्ड हुँदैन (तल हेर्नुहोस्)</li></ul>
 <h2>२. जानकारीको प्रयोग</h2>
 <ul><li>तपाईंको विज्ञापन अन्य प्रयोगकर्तालाई देखाउन</li>
 <li>किन्ने र बेच्नेले एक-अर्कालाई फोन/WhatsApp मार्फत सम्पर्क गर्न सकून् भनेर
@@ -367,6 +706,13 @@ def privacy_html():
 <p>हामी तपाईंको जानकारी विज्ञापन कम्पनी वा तेस्रो पक्षलाई बेच्दैनौं। विज्ञापनमा
 तपाईं आफैँले राखेको जानकारी भने अन्य प्रयोगकर्ताले देख्छन्, किनभने किनबेचका
 लागि त्यो आवश्यक छ।</p>
+<p><strong>भ्वाइस/भिडियो कल:</strong> एपभित्रको कल Jitsi Meet
+(meet.jit.si) सेवाबाट चल्छ। कल गर्दा तपाईंको आवाज, भिडियो (भिडियो कलमा)
+र देखिने नाम त्यो सेवामार्फत अर्को पक्षसम्म जान्छ; कल हाम्रो सर्भरमा
+रेकर्ड वा सुरक्षित हुँदैन। हरेक कलका लागि अनुमान गर्न नसकिने छुट्टै
+कोठा (room) बनाइन्छ, र त्यसको निम्तो च्याटका दुई पक्षले मात्र देख्छन्।
+कल गर्न नचाहनुभए माइक्रोफोन/क्यामेराको अनुमति नदिनुहोस् — बाँकी एप
+त्यसबिना पनि चल्छ।</p>
 <h2>४. जानकारी हटाउने अनुरोध</h2>
 <p>तपाईं आफ्नो विज्ञापन एपबाटै हटाउन सक्नुहुन्छ (विज्ञापन हटाउँदा त्यसका
 च्याट मेसेज पनि हट्छन्)। आफ्नो सबै जानकारी, च्याट मेसेजसहित, हटाउन
@@ -441,6 +787,16 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path, query = parsed.path, parse_qs(parsed.query)
         try:
+            if path in ("/", "/index.html"):
+                return self.send_bytes(
+                    200, home_html().encode(), "text/html; charset=utf-8")
+            if path == "/robots.txt":
+                return self.send_bytes(
+                    200, robots_txt().encode(), "text/plain; charset=utf-8")
+            if path == "/sitemap.xml":
+                return self.send_bytes(
+                    200, sitemap_xml().encode(),
+                    "application/xml; charset=utf-8")
             if path == "/health":
                 return self.send_json(200, {"ok": True, "app": "किसान हाट बजार"})
             if path == "/privacy":
@@ -474,6 +830,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/messages", path)
             if m:
                 return self.send_message(m.group(1))
+            m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/call", path)
+            if m:
+                return self.start_call(m.group(1))
             m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/(block|report)", path)
             if m:
                 return self.block_or_report_conversation(m.group(1), m.group(2))
@@ -747,6 +1106,46 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(201, {"message": {
                 "id": cur.lastrowid, "senderRole": role,
                 "body": body, "createdAt": now}})
+
+    def start_call(self, conversation_id):
+        """Voice/video call invite between the two chat participants.
+
+        The call itself runs on Jitsi Meet (meet.jit.si) in an
+        unguessable random room; this server only checks that the caller
+        is one of the two participants and drops an invite message into
+        the chat so the other side can join. No audio/video passes
+        through or is stored on this server.
+        """
+        data = self.read_json()
+        call_type = data.get("type")
+        if call_type not in ("voice", "video"):
+            raise BadRequest("कलको प्रकार मिलेन")
+        with _db_lock, db() as conn:
+            conv = self.get_conversation(conn, conversation_id)
+            if not conv:
+                return self.error_json(404, "कुराकानी भेटिएन")
+            role = self.caller_role(conv)
+            if not role:
+                return self.error_json(403, "यो कुराकानीमा कल गर्ने अनुमति छैन")
+            if conv["blocked"]:
+                return self.error_json(403, "यो कुराकानी बन्द गरिएको छ")
+            if rate_limited(self.client_ip(), "chat_call", limit=20):
+                return self.error_json(
+                    429, "धेरै कल सुरु गर्नुभयो, केही बेरपछि प्रयास गर्नुहोस्")
+            room = "kisanhaat-" + uuid.uuid4().hex
+            label = "भ्वाइस कल" if call_type == "voice" else "भिडियो कल"
+            body = (f"📞 {label} सुरु भयो। जोडिन तलको बटन थिच्नुहोस्। "
+                    f"[call:{call_type}:{room}]")
+            now = int(time.time() * 1000)
+            cur = conn.execute(
+                "INSERT INTO messages (conversation_id,sender_role,body,created_at) "
+                "VALUES (?,?,?,?)", (conversation_id, role, body, now))
+            conn.execute("UPDATE conversations SET updated_at=? WHERE id=?",
+                         (now, conversation_id))
+            self.send_json(201, {
+                "room": room, "type": call_type,
+                "message": {"id": cur.lastrowid, "senderRole": role,
+                            "body": body, "createdAt": now}})
 
     def block_or_report_conversation(self, conversation_id, action):
         data = self.read_json()
