@@ -374,6 +374,7 @@ _HOME_HTML = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="google-site-verification" content="WTFYmJDM5ywO6GoFb3ml40jqeZQfhmYvu3v6qlK-268" />
 <title>किसान हाट बजार — नेपालभर कृषि सामान किनबेच</title>
 <meta name="description" content="किसान हाट बजार: नेपालका सबै ७७ जिल्लामा तरकारी, फलफूल, अन्न-दाल, बीउ, मल, पशुपन्छी र मेसिन किनबेच गर्नुहोस्। दररेट हेरेर फोन, WhatsApp, च्याट वा भ्वाइस/भिडियो कलमा सिधै सम्पर्क गर्नुहोस्।">
 <link rel="canonical" href="__SITE_URL__/">
