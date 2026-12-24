@@ -49,8 +49,8 @@ from urllib.parse import urlparse, parse_qs, unquote
 # Reference data — must match the Android app (Data.kt)
 # --------------------------------------------------------------------------
 
-CATEGORIES = ["तरकारी", "फलफूल", "अन्न-दाल", "बीउ", "मल", "पशुपन्छी", "मेसिन", "अन्य"]
-UNITS = ["के.जी.", "दर्जन", "गोटा", "लिटर", "क्विन्टल", "प्याकेट", "मन"]
+CATEGORIES = ["तरकारी", "फलफूल", "अन्न-दाल", "बीउ", "मल", "पशुपन्छी", "मेसिन", "ढुवानी", "अन्य"]
+UNITS = ["के.जी.", "दर्जन", "गोटा", "लिटर", "क्विन्टल", "प्याकेट", "मन", "ट्रिप", "बोरा", "मुठा", "क्रेट", "सेट"]
 DISTRICTS = ['ताप्लेजुङ', 'पाँचथर', 'इलाम', 'झापा', 'मोरङ', 'सुनसरी', 'धनकुटा', 'तेह्रथुम', 'सङ्खुवासभा', 'भोजपुर', 'सोलुखुम्बु', 'ओखलढुङ्गा', 'खोटाङ', 'उदयपुर', 'सप्तरी', 'सिराहा', 'धनुषा', 'महोत्तरी', 'सर्लाही', 'रौतहट', 'बारा', 'पर्सा', 'दोलखा', 'रामेछाप', 'सिन्धुली', 'काभ्रेपलाञ्चोक', 'सिन्धुपाल्चोक', 'रसुवा', 'नुवाकोट', 'धादिङ', 'चितवन', 'मकवानपुर', 'भक्तपुर', 'ललितपुर', 'काठमाडौँ', 'गोरखा', 'मनाङ', 'मुस्ताङ', 'म्याग्दी', 'कास्की', 'लमजुङ', 'तनहुँ', 'नवलपुर', 'स्याङ्जा', 'पर्वत', 'बागलुङ', 'रुकुम पूर्व', 'रोल्पा', 'प्युठान', 'गुल्मी', 'अर्घाखाँची', 'पाल्पा', 'नवलपरासी पश्चिम', 'रूपन्देही', 'कपिलवस्तु', 'दाङ', 'बाँके', 'बर्दिया', 'डोल्पा', 'मुगु', 'हुम्ला', 'जुम्ला', 'कालिकोट', 'दैलेख', 'जाजरकोट', 'रुकुम पश्चिम', 'सल्यान', 'सुर्खेत', 'बाजुरा', 'बझाङ', 'दार्चुला', 'बैतडी', 'डडेल्धुरा', 'डोटी', 'अछाम', 'कैलाली', 'कञ्चनपुर']
 
 # District HQ approximate coordinates for weather (Open-Meteo).
@@ -231,6 +231,15 @@ def init_db():
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL DEFAULT '',
                 mobile TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS expert_questions (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL DEFAULT '',
+                mobile TEXT NOT NULL DEFAULT '',
+                district TEXT NOT NULL DEFAULT '',
+                topic TEXT NOT NULL DEFAULT '',
                 body TEXT NOT NULL,
                 created_at INTEGER NOT NULL
             );
@@ -10569,6 +10578,7 @@ _HOME_HTML = r"""<!DOCTYPE html>
 <meta property="og:description" content="सबै ७७ जिल्लामा कृषि सामान किनबेच। दररेट हेरेर सिधै सम्पर्क गर्नुहोस्।">
 <meta property="og:url" content="__SITE_URL__">
 <meta property="og:image" content="__SITE_URL__/assets/hero.jpg">
+<link rel="preload" as="image" href="/assets/hero.jpg" fetchpriority="high">
 <meta property="og:locale" content="ne_NP">
 <meta name="twitter:card" content="summary">
 <script type="application/ld+json">
@@ -10581,9 +10591,9 @@ main{max-width:760px;margin:0 auto;padding:14px 14px 8px}
 h2.sec{font-size:22px;margin:26px 2px 12px}
 .muted{color:#5f6f5f}.notice{background:#fff3cd;border:1px solid #ffc107;border-radius:14px;padding:12px;margin:12px 0}
 button{font-family:inherit;cursor:pointer}
-.hero{position:relative;border-radius:26px;overflow:hidden;box-shadow:0 8px 26px rgba(27,94,32,.25)}
+.hero{position:relative;border-radius:26px;overflow:hidden;box-shadow:0 8px 26px rgba(27,94,32,.25);background:#7fb069 url('/assets/hero.jpg') center/cover no-repeat;min-height:250px}
 .hero img{width:100%;height:320px;object-fit:cover;display:block}
-.hero .shade{position:absolute;inset:0;background:linear-gradient(transparent 42%,rgba(8,38,12,.72))}
+.hero .shade{position:absolute;inset:0;background:linear-gradient(transparent 58%,rgba(8,38,12,.52));pointer-events:none}
 .hero .set{position:absolute;top:14px;right:14px;background:rgba(255,255,255,.94);border:0;border-radius:999px;padding:9px 16px;font-size:16px;font-weight:600;color:#263238;box-shadow:0 2px 10px rgba(0,0,0,.25)}
 .hero .cap{position:absolute;left:20px;right:20px;bottom:16px;color:#fff}
 .hero h1{margin:0;font-size:40px;line-height:1.15;text-shadow:0 2px 12px rgba(0,0,0,.65)}
@@ -10692,7 +10702,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <body>
 <main>
 <section class="hero">
-<img src="/assets/hero.jpg" alt="ढाका टोपी लगाएका किसान तरकारी बोकेर हरिया गह्रा र हिमाल अगाडि">
+<img src="/assets/hero.jpg" alt="ढाका टोपी लगाएका किसान तरकारी बोकेर हरिया गह्रा र हिमाल अगाडि" width="1024" height="682" fetchpriority="high" decoding="sync">
 <div class="shade"></div>
 <button class="set" id="settingsBtn">⚙️ सेटिङ नेपाली</button>
 <div class="cap"><h1>__SITE_NAME__</h1>
@@ -10707,6 +10717,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 <span class="chev">›</span>
 </button>
 
+<div id="wxAlert" class="notice" hidden style="background:#fff3e0;border:2px solid #e65100;font-size:17px"></div>
 <h2 class="sec">आजको मौसम र भाउ</h2>
 <div class="two">
 <button class="mini wx" id="wxCard"><span class="t"><span>🌦️ आजको मौसम</span><span class="go">७ दिन →</span></span>
@@ -10756,6 +10767,9 @@ __SITE_NAME__मा नेपालका सबै ७७ जिल्लाक
 
 <h2 class="sec">ग्राहक सुविधा — थिचेर खोल्नुहोस्</h2>
 <div class="svc" id="svcGrid"></div>
+
+<h2 class="sec">थप सुविधा — किसानका हिसाब र सूचना</h2>
+<div class="svc" id="extraGrid"></div>
 
 <h2 class="sec">अरू जानकारी — फाइल थिच्नुहोस्, भित्र मात्र खुल्छ</h2>
 <div class="info" id="infoGrid"></div>
@@ -10820,7 +10834,7 @@ __SITE_NAME__मा नेपालका सबै ७७ जिल्लाक
 
 <script>
 const DISTRICTS=__DISTRICTS_JSON__, CATEGORIES=__CATEGORIES_JSON__, UNITS=__UNITS_JSON__;
-const EMOJI={"तरकारी":"🥬","फलफूल":"🍎","अन्न-दाल":"🌾","बीउ":"🌱","मल":"🧺","पशुपन्छी":"🐄","मेसिन":"🚜","अन्य":"📦"};
+const EMOJI={"तरकारी":"🥬","फलफूल":"🍎","अन्न-दाल":"🌾","बीउ":"🌱","मल":"🧺","पशुपन्छी":"🐄","मेसिन":"🚜","ढुवानी":"🛻","अन्य":"📦"};
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const neNum=v=>v==null?"—":String(v).replace(/\d/g,d=>"०१२३४५६७८९"[d]);
@@ -10959,6 +10973,7 @@ async function loadWeather(){
  $("wxBody").innerHTML='<p class="muted">मौसम ल्याउँदै…</p>';
  try{const d=await api("/api/weather?district="+encodeURIComponent(district));
   $("wxSummary").innerHTML=`${esc(d.icon)} <strong>${esc(d.district)}</strong> ${neNum(d.temperature)}°C — ${esc(d.label)}<br>आफ्नो जिल्लाको आजको र ७ दिनको मौसम हेर्नुहोस्`;
+  renderWeatherAlert(d);
   $("wxBody").innerHTML=`
    <div style="font-size:19px">${esc(d.icon)} <strong>${esc(d.district)}</strong> — ${esc(d.label)},
    अहिले <strong>${neNum(d.temperature)}°C</strong>
@@ -10994,7 +11009,7 @@ function renderRates(){
    </table></div>`:""}`;
 }
 async function loadRates(){
- try{ratesData=await api("/api/rates?district="+encodeURIComponent($("wxDistrict").value));renderRates();}
+ try{ratesData=await api("/api/rates?district="+encodeURIComponent($("wxDistrict").value));renderRates();checkPriceAlerts();}
  catch(e){$("ratesBody").innerHTML='<p>'+esc(e.message)+"</p>";}
 }
 $("rateQ").addEventListener("input",renderRates);
@@ -11011,11 +11026,11 @@ const TILES=[
  ["पशुपन्छी","कुखुरा पाउने","/assets/tile-chicken.jpg","कुखुरा"],["पशुपन्छी","गाई पाउने","/assets/tile-cow.jpg","गाई"],
  ["पशुपन्छी","भैंसी पाउने","/assets/tile-buffalo.jpg","भैंसी"],["अन्न-दाल","अन्नबाली पाउने","/assets/tile-grain.jpg"],
  ["बीउ","बीउ–मल पाउने","/assets/tile-seed.jpg"],["मेसिन","औजार पाउने","/assets/tile-tractor.jpg"],
- ["अन्य","अन्य पाउने","/assets/tile-other.jpg"]];
+ ["ढुवानी","ढुवानी पाउने",""],["अन्य","अन्य पाउने","/assets/tile-other.jpg"]];
 let tileQuery="";
 $("tiles").innerHTML=TILES.map(([cat,label,img,q],i)=>`
  <button class="tile" data-i="${i}">${img?`<img src="${img}" alt="${esc(label)}" loading="lazy">`
-  :`<span class="ic">🐃</span>`}<span>${esc(label)}</span></button>`).join("");
+  :`<span class="ic">${EMOJI[cat]||"📦"}</span>`}<span>${esc(label)}</span></button>`).join("");
 $("tiles").addEventListener("click",e=>{
  const b=e.target.closest(".tile");if(!b)return;
  const [cat,label,,q]=TILES[+b.dataset.i];pushNav("tile:"+label);
@@ -11069,7 +11084,11 @@ const SAMPLE_PRODUCTS=[
  // अन्य
  ["मह","अन्य",800,"के.जी.","other"],["घिउ","अन्य",1100,"के.जी.","other"],
  ["दूध","अन्य",90,"लिटर","other"],["अण्डा","अन्य",420,"क्रेट","other"],
- ["चिया पत्ती","अन्य",600,"के.जी.","other"],["अलैँची","अन्य",2800,"के.जी.","other"]];
+ ["चिया पत्ती","अन्य",600,"के.जी.","other"],["अलैँची","अन्य",2800,"के.जी.","other"],
+ // ढुवानी सेवा
+ ["ट्याक्टर ढुवानी सेवा","ढुवानी",5000,"ट्रिप","tractor"],
+ ["मिनी ट्रक ढुवानी सेवा","ढुवानी",8000,"ट्रिप","tractor"],
+ ["पिकअप ढुवानी सेवा","ढुवानी",6000,"ट्रिप","tractor"]];
 const SAMPLE_LISTINGS=[];
 for(let round=0;round<2;round++)SAMPLE_PRODUCTS.forEach(([title,category,base,unit,photo],i)=>{
  const district=DISTRICTS[(i+round*37)%DISTRICTS.length];
@@ -11459,6 +11478,301 @@ function openFraud(){
    alert("गुनासो पठाइयो। धन्यवाद।");closeModal("pageModal");
   }catch(e){alert(e.message);}};}
 
+// ---- थप सुविधा: किसानका हिसाब र सूचना (सबै यही फोन/ब्राउजरमा) ----
+const fmtN=v=>neNum(Math.round(v).toLocaleString("en-IN"));
+function weatherAlerts(d){
+ const out=[];
+ (d.days||[]).slice(0,3).forEach(day=>{
+  if((day.rainChance??0)>=70)out.push(`🌧️ ${day.date} पानी पर्ने सम्भावना ${neNum(day.rainChance)}% — काटेको बाली/घाँस छोप्नुहोस्, मल/औषधि छर्ने काम सार्नुहोस्।`);
+  if(day.tempMin!=null&&day.tempMin<=2)out.push(`🥶 ${day.date} तुसारो पर्न सक्छ (न्यूनतम ${neNum(day.tempMin)}°C) — तरकारी/बिरुवा छोप्नुहोस्, बिहान पानी दिनुहोस्।`);
+  if(day.tempMax!=null&&day.tempMax>=38)out.push(`🥵 ${day.date} धेरै गर्मी (${neNum(day.tempMax)}°C) — जनावरलाई छायाँ र पानी, बालीमा बिहान/साँझ सिँचाइ गर्नुहोस्।`);});
+ if((d.windKmh??0)>=40)out.push(`💨 अहिले हावा छिटो छ (${neNum(d.windKmh)} कि.मि./घण्टा) — औषधि नछर्कनुहोस्, टनेल/त्रिपाल बाँध्नुहोस्।`);
+ return out;}
+function renderWeatherAlert(d){
+ const box=$("wxAlert");if(!box)return;const alerts=weatherAlerts(d);
+ if(alerts.length){box.hidden=false;
+  box.innerHTML="<strong>⚠️ मौसम सचेतना — "+esc(d.district)+"</strong><br>"+alerts.map(esc).join("<br>");}
+ else box.hidden=true;}
+function openWeatherAlert(){
+ openPage("मौसम सचेतना",'<p class="muted">मौसम ल्याउँदै…</p>');
+ api("/api/weather?district="+encodeURIComponent(store.get("district","काठमाडौँ")))
+ .then(d=>{const a=weatherAlerts(d);
+  openPage("मौसम सचेतना — "+d.district,
+   (a.length?a.map(x=>`<div class="notice">${esc(x)}</div>`).join("")
+    :'<p>आउँदो ३ दिनमा पानी/तुसारो/गर्मीको ठूलो सचेतना छैन।</p>')+
+   `<p class="muted">यो सचेतना मौसम पूर्वानुमान (Open-Meteo) बाट आफैँ बन्छ; आकाश हेरेर पनि निर्णय गर्नुहोस्।</p>
+    <div class="row"><button class="btn" onclick="closeModal('pageModal');togglePanel('weatherPanel')">७ दिनको मौसम हेर्नुहोस्</button></div>`);})
+ .catch(e=>openPage("मौसम सचेतना","<p>"+esc(e.message)+"</p>"));}
+function checkPriceAlerts(){
+ const alerts=store.get("price_alerts",[]);if(!alerts.length||!ratesData)return;
+ const hit=alerts.filter(a=>{const it=(ratesData.items||[]).find(i=>i.name===a.item);
+  return it&&it.avg!=null&&(a.dir==="above"?it.avg>=a.price:it.avg<=a.price);});
+ if(hit.length){const box=$("wxAlert");
+  const msg="🔔 <strong>भाउ सूचना:</strong> "+hit.map(a=>{
+   const it=ratesData.items.find(i=>i.name===a.item);
+   return esc(a.item)+" अहिले औसत रु. "+neNum(it.avg)+"/"+esc(it.unit)+
+    " (तपाईंको लक्ष्य रु. "+neNum(a.price)+" "+(a.dir==="above"?"माथि":"तल")+")";}).join(" · ");
+  if(box){box.hidden=false;box.innerHTML=(box.innerHTML?box.innerHTML+"<br>":"")+msg;}}}
+function openPriceAlert(){
+ const items=(ratesData&&ratesData.items)||[];
+ const alerts=store.get("price_alerts",[]);
+ openPage("भाउ सूचना — मनपरेको सामानको भाउ हेर्नुहोस्",`
+ <p>सामान र लक्ष्य भाउ राख्नुहोस्। वेबसाइट खोल्दा आजको कालीमाटी भाउसँग
+ तुलना गरेर लक्ष्य पुगे माथि सूचना देखिन्छ। यो यही फोनमा रहन्छ।</p>
+ <label>सामान</label><select id="paItem">${items.length?
+  items.map(i=>`<option value="${esc(i.name)}">${esc(i.name)} (${esc(i.unit)}) — अहिले औसत रु. ${neNum(i.avg)}</option>`).join("")
+  :'<option value="">भाउ ल्याउँदै… एकछिनपछि फेरि खोल्नुहोस्</option>'}</select>
+ <label>लक्ष्य भाउ (रु.)</label><input id="paPrice" type="number" inputmode="numeric">
+ <label>कहिले सूचना दिने?</label><select id="paDir">
+  <option value="above">भाउ लक्ष्यभन्दा माथि पुगे</option>
+  <option value="below">भाउ लक्ष्यभन्दा तल झरे</option></select>
+ <div class="row"><button class="btn" id="paAdd">सूचना राख्नुहोस्</button></div>
+ <h3>मेरा भाउ सूचना</h3><div id="paList"></div>`);
+ const render=()=>{const rows=store.get("price_alerts",[]);
+  $("paList").innerHTML=rows.length?rows.map((a,i)=>{
+   const it=items.find(x=>x.name===a.item);
+   const cur=it?`अहिले औसत रु. ${neNum(it.avg)}/${esc(it.unit)}`:"आजको भाउमा छैन";
+   const hit=it&&it.avg!=null&&(a.dir==="above"?it.avg>=a.price:it.avg<=a.price);
+   return `<div class="kv"><span><strong>${esc(a.item)}</strong> ${hit?'<span class="badge new">लक्ष्य पुग्यो!</span>':""}<br>
+    <span class="muted">लक्ष्य रु. ${neNum(a.price)} ${a.dir==="above"?"माथि":"तल"} · ${cur}</span></span>
+    <button class="btn danger" onclick="delPriceAlert(${i})">✕</button></div>`;}).join("")
+   :'<p class="muted">अहिलेसम्म भाउ सूचना राखिएको छैन।</p>';};
+ window._renderPriceAlerts=render;render();
+ $("paAdd").onclick=()=>{const item=$("paItem").value,price=+$("paPrice").value||0;
+  if(!item||!price)return alert("सामान र लक्ष्य भाउ लेख्नुहोस्।");
+  const rows=store.get("price_alerts",[]);
+  rows.unshift({item,price,dir:$("paDir").value});store.set("price_alerts",rows);
+  render();checkPriceAlerts();alert("भाउ सूचना राखियो।");};}
+function delPriceAlert(i){const rows=store.get("price_alerts",[]);rows.splice(i,1);
+ store.set("price_alerts",rows);window._renderPriceAlerts&&window._renderPriceAlerts();}
+function openTransport(){
+ openPage("ढुवानी / यातायात हिसाब",`
+ <label>दूरी (कि.मि.)</label><input id="tKm" type="number" inputmode="numeric">
+ <label>तौल (क्विन्टल) — १ क्विन्टल = १०० के.जी.</label><input id="tWt" type="number" inputmode="decimal">
+ <label>दर कसरी तोकिएको छ?</label><select id="tMode">
+  <option value="qkm">प्रति क्विन्टल प्रति कि.मि. (रु.)</option>
+  <option value="km">प्रति कि.मि. मात्र (रु., पूरै गाडी)</option>
+  <option value="trip">पूरै ट्रिपको भाडा (रु.)</option></select>
+ <label>दर / भाडा (रु.)</label><input id="tRate" type="number" inputmode="numeric">
+ <label>अन्य खर्च (लोड/अनलोड, रु.)</label><input id="tOther" type="number" inputmode="numeric">
+ <div class="row"><button class="btn" id="tGo">हिसाब गर्नुहोस्</button></div>
+ <div id="tOut"></div>
+ <h3>ढुवानी सेवा खोज्नुहोस् / बेच्नुहोस्</h3>
+ <p class="muted">ट्याक्टर, पिकअप, मिनी ट्रक भएकाले “ढुवानी” वर्गमा विज्ञापन हाल्न सक्छन्;
+ सामान पठाउनुपर्ने किसानले त्यही वर्गमा खोज्न सक्छन्। भाडा पहिले नै फोनमा पक्का गर्नुहोस्।</p>
+ <div class="row"><button class="btn" onclick="closeModal('pageModal');document.querySelectorAll('.tile').forEach(t=>t.classList.remove('active'));$('category').value='ढुवानी';load();$('listingsTitle').scrollIntoView({behavior:'smooth'})">🛻 ढुवानी विज्ञापन हेर्नुहोस्</button></div>
+ <div class="row"><button class="btn blue" onclick="closeModal('pageModal');openPost('sell');$('pCategory').value='ढुवानी';$('pUnit').value='ट्रिप'">ढुवानी सेवा बेच्नुहोस्</button></div>`);
+ $("tGo").onclick=()=>{const km=+$("tKm").value||0,wt=+$("tWt").value||0,
+  rate=+$("tRate").value||0,other=+$("tOther").value||0,mode=$("tMode").value;
+  if(!rate||(mode!=="trip"&&!km))return alert("दूरी र दर लेख्नुहोस्।");
+  const base=mode==="qkm"?km*wt*rate:mode==="km"?km*rate:rate;
+  const total=base+other;
+  $("tOut").innerHTML=`<div class="notice">ढुवानी खर्च: <strong>रु. ${fmtN(base)}</strong>
+   ${other?`<br>अन्य खर्च: रु. ${fmtN(other)}`:""}<br>जम्मा: <strong>रु. ${fmtN(total)}</strong>
+   ${wt?`<br><span class="muted">प्रति क्विन्टल रु. ${fmtN(total/wt)} · प्रति के.जी. रु. ${neNum((total/(wt*100)).toFixed(1))}</span>`:""}</div>`;};}
+function openLoan(){
+ openPage("ऋण हिसाब — मासिक किस्ता (EMI)",`
+ <label>ऋण रकम (रु.)</label><input id="lnAmt" type="number" inputmode="numeric">
+ <label>वार्षिक ब्याज दर (%)</label><input id="lnRate" type="number" inputmode="decimal" placeholder="जस्तै: 12">
+ <label>अवधि (महिना)</label><input id="lnMonths" type="number" inputmode="numeric" placeholder="जस्तै: 36">
+ <div class="row"><button class="btn" id="lnGo">हिसाब गर्नुहोस्</button></div>
+ <div id="lnOut"></div>
+ <p class="muted">यो अनुमान मात्र हो। बैंक/सहकारीको शुल्क, बीमा र ब्याज
+ गणना तरिका फरक हुन सक्छ — ऋण लिनुअघि किस्ता तालिका मागेर हेर्नुहोस्।
+ कृषि ऋण/अनुदानबारे “सेवा र अनुदान” हेर्नुहोस्।</p>`);
+ $("lnGo").onclick=()=>{const P=+$("lnAmt").value||0,annual=+$("lnRate").value||0,
+  n=+$("lnMonths").value||0;
+  if(!P||!n)return alert("ऋण रकम र अवधि लेख्नुहोस्।");
+  const r=annual/1200;
+  const emi=r>0?P*r*Math.pow(1+r,n)/(Math.pow(1+r,n)-1):P/n;
+  const total=emi*n;
+  $("lnOut").innerHTML=`<div class="notice">मासिक किस्ता: <strong>रु. ${fmtN(emi)}</strong><br>
+   कुल तिर्ने: रु. ${fmtN(total)}<br>कुल ब्याज: रु. ${fmtN(total-P)}</div>`;};}
+function openMilk(){
+ const today=new Date().toISOString().slice(0,10);
+ openPage("दूध रेकर्ड — दैनिक र मासिक",`
+ <label>मिति</label><input id="mkDate" type="date" value="${today}">
+ <label>बिहानको दूध (लिटर)</label><input id="mkAm" type="number" inputmode="decimal">
+ <label>बेलुकाको दूध (लिटर)</label><input id="mkPm" type="number" inputmode="decimal">
+ <label>दूधको दर (रु. प्रति लिटर)</label><input id="mkRate" type="number" inputmode="numeric"
+  value="${esc(store.get("milk_rate",""))}">
+ <div class="row"><button class="btn" id="mkAdd">रेकर्ड राख्नुहोस्</button></div>
+ <div id="mkSummary"></div><h3>रेकर्डहरू</h3><div id="mkList"></div>
+ <p class="muted">रेकर्ड यही फोनमा रहन्छ।</p>`);
+ const render=()=>{const rows=store.get("milk_records",[]);
+  const month=today.slice(0,7);
+  const mrows=rows.filter(r=>r.date.startsWith(month));
+  const liters=mrows.reduce((s,r)=>s+r.am+r.pm,0);
+  const income=mrows.reduce((s,r)=>s+(r.am+r.pm)*r.rate,0);
+  $("mkSummary").innerHTML=`<div class="notice">यस महिना (${neNum(month)}):
+   <strong>${neNum(liters.toFixed(1))} लिटर</strong> दूध ·
+   आम्दानी करिब <strong>रु. ${fmtN(income)}</strong> ·
+   दैनिक औसत ${mrows.length?neNum((liters/mrows.length).toFixed(1)):"०"} लिटर</div>`;
+  $("mkList").innerHTML=rows.length?rows.slice(0,31).map((r,i)=>
+   `<div class="kv"><span><strong>${esc(r.date)}</strong><br>
+    <span class="muted">बिहान ${neNum(r.am)} + बेलुका ${neNum(r.pm)} = ${neNum((r.am+r.pm).toFixed(1))} लिटर · रु. ${fmtN((r.am+r.pm)*r.rate)}</span></span>
+    <button class="btn danger" onclick="delMilk(${i})">✕</button></div>`).join("")
+   :'<p class="muted">रेकर्ड छैन। आजको दूध राख्नुहोस्।</p>';};
+ window._renderMilk=render;render();
+ $("mkAdd").onclick=()=>{const date=$("mkDate").value,am=+$("mkAm").value||0,
+  pm=+$("mkPm").value||0,rate=+$("mkRate").value||0;
+  if(!date||(!am&&!pm))return alert("मिति र दूधको परिमाण लेख्नुहोस्।");
+  store.set("milk_rate",rate);
+  const rows=store.get("milk_records",[]).filter(r=>r.date!==date);
+  rows.unshift({date,am,pm,rate});
+  rows.sort((a,b)=>b.date.localeCompare(a.date));
+  store.set("milk_records",rows);render();alert("दूध रेकर्ड राखियो।");};}
+function delMilk(i){const rows=store.get("milk_records",[]);rows.splice(i,1);
+ store.set("milk_records",rows);window._renderMilk&&window._renderMilk();}
+function openWeight(){
+ openPage("पशु तौल अनुमान — नापबाट",`
+ <p>छातीको घेरा (अगाडिका खुट्टा पछाडि, फिताले) र शरीरको लम्बाइ
+ (काँधदेखि पुच्छरको फेदसम्म) सेन्टिमिटरमा नाप्नुहोस्।</p>
+ <label>जनावर</label><select id="wAnimal">
+  <option value="cattle">गाई / भैंसी</option><option value="goat">बाख्रा</option></select>
+ <label>छातीको घेरा (से.मि.)</label><input id="wGirth" type="number" inputmode="decimal">
+ <label>शरीरको लम्बाइ (से.मि.)</label><input id="wLen" type="number" inputmode="decimal">
+ <div class="row"><button class="btn" id="wGo">तौल अनुमान गर्नुहोस्</button></div>
+ <div id="wOut"></div>
+ <p class="muted">यो नाप-आधारित अनुमान मात्र हो, करिब १०% तल-माथि हुन सक्छ।
+ बेच्न/औषधि दिनुअघि सकभर तराजुमा तौल्नुहोस्; औषधिको मात्रा
+ भेटेरिनरीसँग पक्का गर्नुहोस्।</p>`);
+ $("wGo").onclick=()=>{const g=+$("wGirth").value||0,l=+$("wLen").value||0;
+  if(g<30||l<30)return alert("घेरा र लम्बाइ सेन्टिमिटरमा लेख्नुहोस्।");
+  const kg=g*g*l/10840;
+  $("wOut").innerHTML=`<div class="notice">अनुमानित तौल:
+   <strong>करिब ${fmtN(kg)} के.जी.</strong>
+   <span class="muted">(${fmtN(kg*0.9)}–${fmtN(kg*1.1)} के.जी. हुन सक्छ)</span></div>`;};}
+const SEED_RATES=[
+ ["धान",2,2.5,"के.जी."],["मकै",1,1.5,"के.जी."],["गहुँ",4,5,"के.जी."],
+ ["आलु (बीउ दाना)",100,125,"के.जी."],["तोरी",0.3,0.4,"के.जी."],
+ ["मुसुरो दाल",1.5,2,"के.जी."],["भटमास",2.5,3,"के.जी."],
+ ["गोलभेँडा",15,20,"ग्राम"],["काउली/बन्दा",20,25,"ग्राम"],
+ ["खुर्सानी",15,20,"ग्राम"],["रायो साग",40,50,"ग्राम"],["प्याज",40,50,"ग्राम"]];
+function openSeedCalc(){
+ openPage("बीउ हिसाब — जग्गाअनुसार",`
+ <label>बाली</label><select id="sdCrop">${SEED_RATES.map((r,i)=>
+  `<option value="${i}">${r[0]}</option>`).join("")}</select>
+ <label>जग्गा (रोपनी) — १ रोपनी = ५०८.७ वर्ग मिटर</label>
+ <input id="sdArea" type="number" inputmode="decimal">
+ <div class="row"><button class="btn" id="sdGo">हिसाब गर्नुहोस्</button></div>
+ <div id="sdOut"></div>
+ <p class="muted">यो सामान्य मार्गदर्शन दर हो; जात, रोपाइँ तरिका र बीउको
+ उम्रने क्षमताअनुसार फरक पर्छ। बीउको प्याकेट/प्राविधिकको सल्लाह मान्नुहोस्,
+ अलिकति बढी राख्नुहोस्।</p>`);
+ $("sdGo").onclick=()=>{const [name,lo,hi,unit]=SEED_RATES[+$("sdCrop").value];
+  const area=+$("sdArea").value||0;
+  if(!area)return alert("जग्गा रोपनीमा लेख्नुहोस्।");
+  const f=v=>unit==="ग्राम"?fmtN(v):neNum(v.toFixed(1));
+  $("sdOut").innerHTML=`<div class="notice">${esc(name)}का लागि
+   ${neNum(area)} रोपनीमा करिब <strong>${f(lo*area)}–${f(hi*area)} ${unit}</strong> बीउ चाहिन्छ।</div>`;};}
+const CROP_MONTHS=[
+ ["बैशाख","धानको ब्याड राख्ने, मकै गोडमेल, गर्मी तरकारी रोप्ने, फलफूलमा पानी।"],
+ ["जेठ","धान ब्याड हेरचाह, मकैमा मल, तरकारी टिप्ने, वर्षाअघि निकास सफा।"],
+ ["असार","धान रोपाइँको मुख्य समय, मलको पहिलो मात्रा, झार नियन्त्रण।"],
+ ["साउन","धान गोडमेल/टपड्रेस मल, रोग-कीरा जाँच, तरकारी ब्याड।"],
+ ["भदौ","धान पाक्न थाल्ने, हिउँदे तरकारीको ब्याड, बाली संरक्षण।"],
+ ["असोज","धान काट्ने तयारी, काउली/बन्दा/साग रोप्ने।"],
+ ["कात्तिक","धान काट्ने, गहुँ/तोरी/आलु छर्ने।"],
+ ["मंसिर","गहुँ उम्रने, आलुमा माटो चढाउने, तरकारी हेरचाह।"],
+ ["पुस","गहुँ सिँचाइ र मल, तुसारोबाट तरकारी जोगाउने।"],
+ ["माघ","फलफूल काँटछाँट, वसन्ते तरकारी ब्याड, गहुँ हेरचाह।"],
+ ["फागुन","आलु खन्ने, मकै छर्ने तयारी, फलफूलमा मल/पानी।"],
+ ["चैत","मकै छर्ने, गर्मी तरकारी रोप्ने, धान ब्याडको तयारी।"]];
+function openCropReminder(){
+ const cur=store.get("crop_month","असार");
+ openPage("बाली पात्रो reminder",`
+ <label>महिना छान्नुहोस् (वि.सं.)</label>
+ <select id="crMonth">${CROP_MONTHS.map(([m])=>
+  `<option ${m===cur?"selected":""}>${m}</option>`).join("")}</select>
+ <div id="crHint"></div>
+ <h3>मेरो reminder</h3>
+ <label>बाली/काम</label><input id="crCrop" placeholder="जस्तै: धान रोपाइँ">
+ <label>कुन महिनामा?</label><select id="crWhen">${CROP_MONTHS.map(([m])=>
+  `<option>${m}</option>`).join("")}</select>
+ <div class="row"><button class="btn" id="crAdd">reminder राख्नुहोस्</button></div>
+ <div id="crList"></div>
+ <p class="muted">reminder यही फोनमा रहन्छ; वेबसाइट/एप खोल्दा यहाँ देखिन्छ
+ (फोनमा push सूचना आउँदैन)। समय ठाउँ/उचाइअनुसार फरक पर्छ।</p>`);
+ const hint=()=>{const m=$("crMonth").value;store.set("crop_month",m);
+  const row=CROP_MONTHS.find(x=>x[0]===m);
+  $("crHint").innerHTML=`<div class="notice"><strong>${esc(m)}:</strong> ${esc(row[1])}</div>`;};
+ const render=()=>{const rows=store.get("crop_reminders",[]);
+  $("crList").innerHTML=rows.length?rows.map((r,i)=>
+   `<div class="kv"><span><strong>${esc(r.crop)}</strong>
+    <span class="muted">— ${esc(r.month)}मा</span></span>
+    <button class="btn danger" onclick="delCropReminder(${i})">✕</button></div>`).join("")
+   :'<p class="muted">reminder राखिएको छैन।</p>';};
+ window._renderCropReminders=render;hint();render();
+ $("crMonth").addEventListener("change",hint);
+ $("crAdd").onclick=()=>{const crop=$("crCrop").value.trim();
+  if(!crop)return alert("बाली/काम लेख्नुहोस्।");
+  const rows=store.get("crop_reminders",[]);
+  rows.unshift({crop,month:$("crWhen").value});
+  store.set("crop_reminders",rows);render();alert("reminder राखियो।");};}
+function delCropReminder(i){const rows=store.get("crop_reminders",[]);rows.splice(i,1);
+ store.set("crop_reminders",rows);window._renderCropReminders&&window._renderCropReminders();}
+function openExpert(){
+ const mine=store.get("expert_questions",[]);
+ openPage("विशेषज्ञलाई सोध्नुहोस्",`
+ <p>बाली, पशुपन्छी वा खेतीबारे प्रश्न लेख्नुहोस्। प्रश्न यहाँ सुरक्षित हुन्छ
+ र हामी कृषि/पशु प्राविधिकसम्म पुर्‍याउने प्रयास गर्छौं — जवाफ च्याट/फोनबाट
+ आउन सक्छ, तुरुन्त जवाफको ग्यारेन्टी छैन। आफ्नो नजिकको कृषि/पशु सेवा
+ शाखामा पनि सोध्नुहोस्।</p>
+ <label>विषय</label><select id="exTopic">
+  <option>बाली रोग/कीरा</option><option>पशुपन्छी स्वास्थ्य</option>
+  <option>मल/बीउ</option><option>सिँचाइ</option><option>बजार/भाउ</option>
+  <option>ऋण/अनुदान</option><option>अन्य</option></select>
+ <label>तपाईंको प्रश्न *</label><textarea id="exBody" rows="4" maxlength="1000"
+  placeholder="के भयो, कुन बाली/जनावर, कहिलेदेखि — लेख्नुहोस्"></textarea>
+ <label>नाम</label><input id="exName" maxlength="60" value="${esc(store.get("name",""))}">
+ <label>मोबाइल (जवाफका लागि)</label><input id="exMobile" inputmode="tel"
+  value="${esc(store.get("mobile",""))}">
+ <label>जिल्ला</label><select id="exDistrict">${DISTRICTS.map(d=>
+  `<option ${d===store.get("district","काठमाडौँ")?"selected":""}>${d}</option>`).join("")}</select>
+ <div class="row"><button class="btn" id="exSend">प्रश्न पठाउनुहोस्</button></div>
+ <div class="row"><a class="btn wa" id="exWa" target="_blank" rel="noopener" href="#">WhatsApp मा पठाउनुहोस्</a>
+ <button class="btn secondary" id="exShare">सेयर गर्नुहोस्</button></div>
+ <h3>मेरा प्रश्नहरू</h3><div id="exList">${mine.length?mine.map(q=>
+  `<div class="kv"><span><strong>${esc(q.topic)}</strong><br>
+   <span class="muted">${esc(q.body)} · ${esc(q.date)}</span></span></div>`).join("")
+  :'<p class="muted">अहिलेसम्म प्रश्न सोधिएको छैन।</p>'}</div>`);
+ const text=()=>`नमस्ते, म ${$("exName").value.trim()||"किसान"} (${$("exDistrict").value})। `+
+  `विषय: ${$("exTopic").value}\nप्रश्न: ${$("exBody").value.trim()}`+
+  ($("exMobile").value.trim()?`\nमोबाइल: ${$("exMobile").value.trim()}`:"");
+ const syncWa=()=>{$("exWa").href="https://wa.me/?text="+encodeURIComponent(text());};
+ ["exBody","exName","exMobile","exTopic","exDistrict"].forEach(id=>
+  $(id).addEventListener("input",syncWa));syncWa();
+ $("exShare").onclick=async()=>{if($("exBody").value.trim().length<5)
+   return alert("प्रश्न लेख्नुहोस्।");
+  if(navigator.share){try{await navigator.share({text:text()});}catch(e){}}
+  else{try{await navigator.clipboard.writeText(text());
+   alert("प्रश्न कपि भयो — जहाँ चाहिन्छ टाँस्नुहोस्।");}catch(e){alert(text());}}};
+ $("exSend").onclick=async()=>{const body=$("exBody").value.trim();
+  if(body.length<5)return alert("प्रश्न लेख्नुहोस्।");
+  try{await api("/api/expert-questions",{method:"POST",body:JSON.stringify({
+    name:$("exName").value.trim(),mobile:$("exMobile").value.trim(),
+    district:$("exDistrict").value,topic:$("exTopic").value,body})});
+   const rows=store.get("expert_questions",[]);
+   rows.unshift({topic:$("exTopic").value,body,
+    date:new Date().toLocaleDateString("ne-NP")});
+   store.set("expert_questions",rows);
+   alert("प्रश्न पठाइयो। जवाफ च्याट/फोनबाट आउन सक्छ।");
+   closeModal("pageModal");
+  }catch(e){alert(e.message);}};}
+const EXTRA=[
+ ["🔔","भाउ सूचना",openPriceAlert],
+ ["🛻","ढुवानी हिसाब",openTransport],
+ ["🏦","ऋण हिसाब",openLoan],
+ ["🥛","दूध रेकर्ड",openMilk],
+ ["⚖️","पशु तौल अनुमान",openWeight],
+ ["🌱","बीउ हिसाब",openSeedCalc],
+ ["📅","बाली पात्रो reminder",openCropReminder],
+ ["🧑‍🌾","विशेषज्ञलाई सोध्नुहोस्",openExpert],
+ ["⚠️","मौसम सचेतना",openWeatherAlert]];
+$("extraGrid").innerHTML=EXTRA.map(([ic,label],i)=>
+ `<button onclick="EXTRA[${i}][2]()"><span class="ic">${ic}</span>${esc(label)}</button>`).join("");
+
 // ---- more info pages (guidance only; official links where relevant) ----
 const OFFICIAL=`<p class="muted">आधिकारिक जानकारी: <a href="https://moald.gov.np/" target="_blank" rel="noopener">कृषि तथा पशुपन्छी विकास मन्त्रालय</a> ·
 <a href="https://doa.gov.np/" target="_blank" rel="noopener">कृषि विभाग</a> ·
@@ -11613,6 +11927,10 @@ def privacy_html():
 <li>एपभित्र किन्ने र बेच्नेले एक-अर्कालाई पठाएका मेसेज (च्याट) र मेसेज
 पठाउँदा देखिने नाम — यी मेसेज सर्भरमा सुरक्षित रहन्छन्, ताकि दुवै पक्षले
 कुराकानी हेर्न सकून्</li>
+<li>“विशेषज्ञलाई सोध्नुहोस्” मा पठाएको प्रश्न, विषय, जिल्ला र जवाफका लागि
+दिनुभएको नाम/मोबाइल — प्रश्न प्राविधिकसम्म पुर्‍याउन र जवाफ दिन प्रयोग हुन्छ</li>
+<li>भाउ सूचना, दूध रेकर्ड, बाली reminder जस्ता हिसाब तपाईंको फोन/ब्राउजरमै
+रहन्छन्, सर्भरमा पठाइँदैनन्</li>
 <li>भ्वाइस/भिडियो कल गर्दा माइक्रोफोन र क्यामेरा (भिडियो कलमा मात्र) —
 कलको आवाज/भिडियो हाम्रो सर्भरमा रहँदैन र रेकर्ड हुँदैन (तल हेर्नुहोस्)</li></ul>
 <h2>२. जानकारीको प्रयोग</h2>
@@ -11719,6 +12037,9 @@ class Handler(BaseHTTPRequestHandler):
         return bool(ADMIN_TOKEN) and hmac.compare_digest(token, ADMIN_TOKEN)
 
     # -- routes ------------------------------------------------------------
+    def do_HEAD(self):
+        self.do_GET()
+
     def do_OPTIONS(self):
         self.send_bytes(204, b"", "text/plain")
 
@@ -11813,6 +12134,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.create_listing()
             if path == "/api/fraud-reports":
                 return self.create_fraud_report()
+            if path == "/api/expert-questions":
+                return self.create_expert_question()
             m = re.fullmatch(r"/api/listings/([A-Za-z0-9-]+)/report", path)
             if m:
                 return self.report_listing(m.group(1))
@@ -11955,6 +12278,26 @@ class Handler(BaseHTTPRequestHandler):
                 "INSERT INTO fraud_reports (id, name, mobile, body, created_at)"
                 " VALUES (?,?,?,?,?)",
                 (uuid.uuid4().hex, name, mobile, body,
+                 int(time.time() * 1000)))
+        self.send_json(201, {"ok": True})
+
+    def create_expert_question(self):
+        if rate_limited(self.client_ip(), "expert", limit=10):
+            return self.error_json(429, "धेरै प्रश्न भयो, केही बेरपछि प्रयास गर्नुहोस्")
+        data = self.read_json()
+        name = clean_text(data.get("name", ""), "नाम", 0, 60, required=False)
+        mobile = clean_text(data.get("mobile", ""), "मोबाइल", 0, 20, required=False)
+        district = clean_text(data.get("district", ""), "जिल्ला", 0, 40, required=False)
+        if district and district not in DISTRICTS:
+            raise BadRequest("जिल्ला मिलेन")
+        topic = clean_text(data.get("topic", ""), "विषय", 0, 60, required=False)
+        body = clean_text(data.get("body", ""), "प्रश्न", 5, 1000)
+        with _db_lock, db() as conn:
+            conn.execute(
+                "INSERT INTO expert_questions"
+                " (id, name, mobile, district, topic, body, created_at)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex, name, mobile, district, topic, body,
                  int(time.time() * 1000)))
         self.send_json(201, {"ok": True})
 
@@ -12204,9 +12547,13 @@ class Handler(BaseHTTPRequestHandler):
             fraud_rows = conn.execute(
                 "SELECT * FROM fraud_reports ORDER BY created_at DESC"
                 " LIMIT 200").fetchall()
+            expert_rows = conn.execute(
+                "SELECT * FROM expert_questions ORDER BY created_at DESC"
+                " LIMIT 200").fetchall()
         self.send_json(200, {"reports": [dict(r) for r in rows],
                              "chatReports": [dict(r) for r in chat_rows],
-                             "fraudReports": [dict(r) for r in fraud_rows]})
+                             "fraudReports": [dict(r) for r in fraud_rows],
+                             "expertQuestions": [dict(r) for r in expert_rows]})
 
     def serve_photo(self, name):
         # Only our own generated filenames; no path traversal.
