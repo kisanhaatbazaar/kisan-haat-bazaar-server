@@ -11290,21 +11290,41 @@ $("chatSend").onclick=async()=>{
    {method:"POST",body:JSON.stringify({body})});
   $("chatInput").value="";pollMsgs();
  }catch(e){alert(e.message);}};
-async function startCall(type){
- if(!activeConv)return;
- try{const d=await api(`/api/conversations/${activeConv.id}/call`,
-   {method:"POST",body:JSON.stringify({type})});
-  pollMsgs();joinCall(type,d.room);
- }catch(e){alert(e.message);}}
-function joinCall(type,room){
+function callUrl(type,room){
  const name=encodeURIComponent(store.get("name","__SITE_NAME__"));
  const videoMuted=type==="video"?"false":"true";
- window.open(`https://meet.jit.si/${room}#config.prejoinPageEnabled=false`+
+ return `https://meet.jit.si/${room}#config.prejoinPageEnabled=false`+
   `&config.startWithVideoMuted=${videoMuted}&config.startWithAudioMuted=false`+
-  `&config.disableDeepLinking=true&userInfo.displayName=%22${name}%22`,"_blank");}
+  `&config.disableDeepLinking=true&userInfo.displayName=%22${name}%22`;}
+async function startCall(type){
+ if(!activeConv)return;
+ // Open the tab NOW, inside the tap: mobile browsers block
+ // window.open() after an await (popup blocker), which made calls
+ // silently not open. Navigate the pre-opened tab once the room exists.
+ const win=window.open("about:blank","_blank");
+ try{const d=await api(`/api/conversations/${activeConv.id}/call`,
+   {method:"POST",body:JSON.stringify({type})});
+  pollMsgs();
+  if(win&&!win.closed){win.location.href=callUrl(type,d.room);}
+  else{location.href=callUrl(type,d.room);}
+ }catch(e){if(win&&!win.closed)win.close();alert(e.message);}}
+function joinCall(type,room){
+ const win=window.open(callUrl(type,room),"_blank");
+ if(!win){location.href=callUrl(type,room);}}
 $("voiceCallBtn").onclick=()=>startCall("voice");
 $("videoCallBtn").onclick=()=>startCall("video");
 renderProfile();load();
+// No push: refresh unread counts + call invites while the page is open,
+// so the other side's message/call shows without reopening the site.
+async function refreshConvBadge(){
+ try{const d=await api("/api/conversations");convCache=d.conversations;
+  store.set("conv_count",convCache.length);updateUnreadDot();
+  if($("chatModal").classList.contains("open")&&!activeConv)openChatsSoft();
+ }catch(e){}}
+let chatsRefreshing=false;
+async function openChatsSoft(){if(chatsRefreshing)return;chatsRefreshing=true;
+ try{await openChats();}finally{chatsRefreshing=false;}}
+refreshConvBadge();setInterval(refreshConvBadge,15000);
 
 // ---- customer services ----
 const SERVICES=[
