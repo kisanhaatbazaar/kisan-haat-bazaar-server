@@ -92560,7 +92560,7 @@ async function pollMsgs(){
      onclick="joinCall('${invite[1]}','${invite[2]}')">
      ${mine?"कलमा फर्कनुहोस्":"📞 कलमा जोडिनुहोस्"}</button>
      <button class="btn" style="margin-top:6px"
-     onclick="joinCall('${invite[1]}','${invite[2]}','meet.jit.si')">
+     onclick="joinCall('${invite[1]}','${invite[2]}',CALL_HOSTS[1])">
      नचले अर्को server बाट जोडिनुहोस्</button>`:"");
    $("chatMsgs").appendChild(div);});
   if(d.messages.length){const b=$("chatMsgs");
@@ -92628,13 +92628,14 @@ async function playVoice(btn,url){
   await a.play();btn.textContent="⏸ रोक्नुहोस्";
  }catch(e){alert(e.message);btn.textContent="▶ सुन्नुहोस्";}
  btn.disabled=false;}
-// Call hosts: primary first. meet.jit.si returned 502 Bad Gateway for
-// the user (2026-12-30), so calls start on meet.ffmuc.net (free
-// community Jitsi, verified reachable); if it does not answer, the
-// SAME room opens on meet.jit.si automatically, and the chat invite
-// also has a manual "अर्को server" button. Both sides start on the
-// primary host, so they land in one room.
-const CALL_HOSTS=["meet.ffmuc.net","meet.jit.si"];
+// Call hosts: primary first. meet.jit.si returned 502 and
+// meet.ffmuc.net redirected the user to its wiki (2026-12-30/31), so
+// calls start on jitsi.riot.im (free public Jitsi, room URL verified
+// 2026-12-31); if it does not answer, the SAME room opens on
+// jitsi-1.belnet.be automatically, and the chat invite also has a
+// manual "अर्को server" button. Both sides start on the primary
+// host, so they land in one room.
+const CALL_HOSTS=["jitsi.riot.im","jitsi-1.belnet.be"];
 function callUrl(type,room,host){
  const name=encodeURIComponent(store.get("name","__SITE_NAME__"));
  const videoMuted=type==="video"?"false":"true";
@@ -93472,7 +93473,7 @@ def privacy_html():
 तपाईं आफैँले राखेको जानकारी भने अन्य प्रयोगकर्ताले देख्छन्, किनभने किनबेचका
 लागि त्यो आवश्यक छ।</p>
 <p><strong>भ्वाइस/भिडियो कल:</strong> एपभित्रको कल Jitsi Meet
-(meet.ffmuc.net, त्यो नचले meet.jit.si) सेवाबाट चल्छ। कल गर्दा तपाईंको आवाज, भिडियो (भिडियो कलमा)
+(jitsi.riot.im, त्यो नचले jitsi-1.belnet.be) सेवाबाट चल्छ। कल गर्दा तपाईंको आवाज, भिडियो (भिडियो कलमा)
 र देखिने नाम त्यो सेवामार्फत अर्को पक्षसम्म जान्छ; कल हाम्रो सर्भरमा
 रेकर्ड वा सुरक्षित हुँदैन। हरेक कलका लागि अनुमान गर्न नसकिने छुट्टै
 कोठा (room) बनाइन्छ, र त्यसको निम्तो च्याटका दुई पक्षले मात्र देख्छन्।
@@ -94071,8 +94072,8 @@ class Handler(BaseHTTPRequestHandler):
     def start_call(self, conversation_id):
         """Voice/video call invite between the two chat participants.
 
-        The call itself runs on Jitsi Meet (meet.ffmuc.net, falling
-        back to meet.jit.si if the primary host fails) in an
+        The call itself runs on Jitsi Meet (jitsi.riot.im, falling
+        back to jitsi-1.belnet.be if the primary host fails) in an
         unguessable random room; this server only checks that the caller
         is one of the two participants and drops an invite message into
         the chat so the other side can join. No audio/video passes
