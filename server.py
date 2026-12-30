@@ -183,6 +183,9 @@ def init_db():
                 mobile TEXT NOT NULL,
                 whatsapp TEXT NOT NULL DEFAULT '',
                 photo_path TEXT,
+                lat REAL,
+                lng REAL,
+                place TEXT NOT NULL DEFAULT '',
                 owner_token_hash TEXT NOT NULL,
                 hidden INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL
@@ -258,6 +261,22 @@ def init_db():
             """
         )
         # Voice-message columns on databases created before they existed.
+        lcols = {row[1] for row in conn.execute(
+            "PRAGMA table_info(listings)")}
+        for name, ddl in (("lat", "REAL"), ("lng", "REAL"),
+                          ("place", "TEXT NOT NULL DEFAULT ''")):
+            if name not in lcols:
+                conn.execute(
+                    f"ALTER TABLE listings ADD COLUMN {name} {ddl}")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS call_signals ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "conversation_id TEXT NOT NULL, room TEXT NOT NULL,"
+            "sender_role TEXT NOT NULL, kind TEXT NOT NULL,"
+            "payload TEXT NOT NULL, created_at INTEGER NOT NULL)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_call_signals "
+            "ON call_signals(conversation_id, room, id)")
         cols = {r[1] for r in conn.execute("PRAGMA table_info(messages)")}
         for name, ddl in (
                 ("kind", "TEXT NOT NULL DEFAULT 'text'"),
@@ -360,11 +379,24 @@ def validate_listing(data):
         if not whatsapp:
             raise BadRequest("WhatsApp नम्बर मिलेन")
     photo = decode_photo(data.get("photoBase64"))
+    # Optional location (only if the poster tapped the GPS button or
+    # typed a place): shown publicly on the listing, so it is never
+    # collected silently. District is the fallback location.
+    place = clean_text(data.get("place", ""), "ठाउँ", 0, 120,
+                       required=False)
+    lat, lng = data.get("lat"), data.get("lng")
+    if lat is None and lng is None:
+        lat = lng = None
+    elif (isinstance(lat, bool) or isinstance(lng, bool)
+          or not isinstance(lat, (int, float))
+          or not isinstance(lng, (int, float))
+          or not (-90 <= lat <= 90) or not (-180 <= lng <= 180)):
+        raise BadRequest("लोकेसन मिलेन")
     return {
         "type": type_, "title": title, "category": category, "district": district,
         "price": price, "unit": unit, "description": description,
         "seller_name": seller, "mobile": mobile, "whatsapp": whatsapp,
-        "photo": photo,
+        "photo": photo, "lat": lat, "lng": lng, "place": place,
     }
 
 
@@ -404,6 +436,9 @@ def row_to_listing(row):
         "mobile": row["mobile"],
         "whatsapp": row["whatsapp"],
         "photoUrl": f"/photos/{row['photo_path']}" if row["photo_path"] else None,
+        "lat": row["lat"] if "lat" in row.keys() else None,
+        "lng": row["lng"] if "lng" in row.keys() else None,
+        "place": row["place"] if "place" in row.keys() else "",
         "createdAt": row["created_at"],
     }
 
@@ -470,12 +505,12 @@ def valid_user_token(token):
     return bool(token) and 16 <= len(token) <= 128 and re.fullmatch(r"[A-Za-z0-9._-]+", token)
 
 
-# ONE call host for both sides. jitsi-1.belnet.be (Belnet, Belgian
+# ONE call host for both sides. jitsi.belnet.be (Belnet, Belgian
 # research network) is free with no account and no time limit.
 # meet.jit.si needs a moderator login, meet.ffmuc.net redirected the
 # user to its wiki, and jitsi.riot.im calls cut on receive; per-side
 # fallback switching also split caller/receiver into different rooms.
-CALL_HOST = "jitsi-1.belnet.be"
+CALL_HOST = "jitsi.belnet.be"
 
 
 def row_to_conversation(conn, row, role):
@@ -530,6 +565,130 @@ CONV_SELECT = (
     "FROM conversations c JOIN listings l ON l.id=c.listing_id "
 )
 
+
+
+# --------------------------------------------------------------------------
+# Direct 1-to-1 call page (/call) — Messenger/imo style, in-page.
+# 2026-12-31: Jitsi rooms kept "cutting" on receive (new tab /
+# in-app browser / host redirect). Now the call runs phone-to-phone
+# with WebRTC inside our own page: no new tab, no lobby, no account,
+# no OK steps. Signaling relays through /call-signal (participants
+# only). STUN only (free); on strict mobile NATs media may fail, so
+# a Jitsi fallback link (same room, one host) stays on screen.
+# Auth tokens travel in the URL fragment (#...), never sent to or
+# logged by the server as part of the request line.
+# --------------------------------------------------------------------------
+CALL_PAGE = """<!DOCTYPE html><html lang="ne"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>कल — किसान हाट बजार</title>
+<style>body{margin:0;background:#0b2e16;color:#fff;font-family:system-ui,sans-serif;
+display:flex;flex-direction:column;align-items:center;min-height:100vh}
+#remote{width:100%;max-height:62vh;background:#000;object-fit:contain}
+#local{width:110px;border-radius:12px;position:fixed;right:12px;top:12px;
+background:#000;border:2px solid #fff3}
+#status{font-size:20px;font-weight:700;padding:16px;text-align:center}
+.row{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;padding:10px}
+button{border:0;border-radius:999px;padding:16px 26px;font-size:18px;font-weight:700}
+#hang{background:#c62828;color:#fff}.alt{background:#fff;color:#123d1e}
+#fallback{color:#c8e6c9;font-size:15px;padding:8px;text-align:center}
+#fallback a{color:#fff;font-weight:700}</style></head><body>
+<video id="remote" autoplay playsinline></video>
+<video id="local" autoplay playsinline muted></video>
+<div id="status">कल जोडिँदै छ…</div>
+<div class="row"><button class="alt" id="mute">🎤 आवाज बन्द</button>
+<button class="alt" id="cam">🎥 क्यामेरा बन्द</button>
+<button id="hang">📵 कल काट्नुहोस्</button></div>
+<div id="fallback">कुरा भएन भने <a id="jitsi" target="_blank" rel="noopener">यहाँ थिचेर अर्को बाटोबाट जोडिनुहोस्</a>
+(दुवै जनाले यही बाटो प्रयोग गर्नुपर्छ)</div>
+<script>
+const q=new URLSearchParams(location.hash.slice(1));
+const conv=q.get("conv"),room=q.get("room"),type=q.get("type")||"voice";
+const caller=q.get("caller")==="1",name=q.get("name")||"";
+const headers={"Content-Type":"application/json","X-User-Token":q.get("ut")||""};
+if(q.get("ot"))headers["X-Owner-Tokens"]=q.get("ot");
+const $=id=>document.getElementById(id);
+$("jitsi").href="https://jitsi.belnet.be/"+room+
+ "#config.prejoinPageEnabled=false&config.disableDeepLinking=true"+
+ "&config.requireDisplayName=false&config.startWithVideoMuted="+
+ (type==="video"?"false":"true");
+if(type!=="video"){$("remote").style.display="none";$("local").style.display="none";
+ $("cam").style.display="none";}
+let pc=null,stream=null,lastId=0,ended=false,connected=false;
+const pendingIce=[];
+function status(t){$("status").textContent=t;}
+async function signal(kind,payload){
+ try{await fetch("/api/conversations/"+conv+"/call-signal",
+  {method:"POST",headers,body:JSON.stringify({room,kind,payload})});}catch(e){}}
+async function poll(){
+ if(ended)return;
+ try{const r=await fetch("/api/conversations/"+conv+
+   "/call-signal?room="+encodeURIComponent(room)+"&after="+lastId,
+   {headers});
+  const d=await r.json();
+  for(const s of (d.signals||[])){lastId=Math.max(lastId,s.id);
+   await onSignal(s);}
+ }catch(e){}
+ setTimeout(poll,1000);}
+async function onSignal(s){
+ if(!pc)return;
+ try{
+  if(s.kind==="offer"&&!caller){
+   await pc.setRemoteDescription(s.payload);
+   for(const c of pendingIce.splice(0))await pc.addIceCandidate(c);
+   const ans=await pc.createAnswer();
+   await pc.setLocalDescription(ans);signal("answer",ans);
+   status("जोडिँदै छ…");}
+  else if(s.kind==="answer"&&caller){
+   await pc.setRemoteDescription(s.payload);
+   for(const c of pendingIce.splice(0))await pc.addIceCandidate(c);}
+  else if(s.kind==="ice"){
+   if(pc.remoteDescription)await pc.addIceCandidate(s.payload);
+   else pendingIce.push(s.payload);}
+  else if(s.kind==="bye"){end("अर्को पक्षले कल काट्यो।",false);}
+ }catch(e){}}
+function end(msg,notify){
+ if(ended)return;ended=true;
+ if(notify)signal("bye",{});
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ if(pc)pc.close();
+ status(msg);
+ setTimeout(()=>{try{parent.postMessage("khb-call-ended","*");}catch(e){}},600);}
+$("hang").onclick=()=>end("कल सकियो।",true);
+$("mute").onclick=()=>{if(!stream)return;
+ const t=stream.getAudioTracks()[0];if(t){t.enabled=!t.enabled;
+  $("mute").textContent=t.enabled?"🎤 आवाज बन्द":"🎤 आवाज खोल्नुहोस्";}};
+$("cam").onclick=()=>{if(!stream)return;
+ const t=stream.getVideoTracks()[0];if(t){t.enabled=!t.enabled;
+  $("cam").textContent=t.enabled?"🎥 क्यामेरा बन्द":"🎥 क्यामेरा खोल्नुहोस्";}};
+(async()=>{
+ try{
+  stream=await navigator.mediaDevices.getUserMedia(
+   {audio:true,video:type==="video"});
+ }catch(e){status("माइक/क्यामेरा अनुमति भएन। अनुमति दिएर फेरि कल गर्नुहोस्।");return;}
+ $("local").srcObject=stream;
+ pc=new RTCPeerConnection({iceServers:[
+  {urls:"stun:stun.l.google.com:19302"},
+  {urls:"stun:stun1.l.google.com:19302"}]});
+ stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+ pc.ontrack=e=>{$("remote").srcObject=e.streams[0];};
+ pc.onicecandidate=e=>{if(e.candidate)signal("ice",e.candidate.toJSON());};
+ pc.onconnectionstatechange=()=>{
+  if(pc.connectionState==="connected"){connected=true;
+   status(type==="video"?"🎥 भिडियो कल चलिरहेको छ":"📞 भ्वाइस कल चलिरहेको छ");}
+  else if(pc.connectionState==="disconnected")
+   status("सम्पर्क कमजोर छ, पर्खनुहोस्…");
+  else if(pc.connectionState==="failed")
+   status("कल जोडिएन। तलको अर्को बाटो प्रयोग गर्नुहोस्, दुवै जनाले।");};
+ status(caller?"अर्को पक्षले उठाउने पर्खँदै…":"जोडिँदै छ…");
+ poll();
+ if(caller){
+  const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);signal("offer",offer);}
+ setTimeout(()=>{if(!connected&&!ended)
+  status("अझै जोडिएन। अर्कोले उठाएको छ? नभए तलको अर्को बाटो दुवैले प्रयोग गर्नुहोस्।");
+ },45000);
+})();
+</script></body></html>"""
 
 # --------------------------------------------------------------------------
 # Privacy page (Nepali; placeholders until env vars are set)
@@ -99234,6 +99393,13 @@ h2.sec{font-size:21px;letter-spacing:.1px;margin:30px 2px 12px;padding-left:12px
 .navbar,.searchbar{max-width:980px}
 footer{border-top:1px solid var(--line);margin-top:30px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+/* हरेक टाइलमा फोटो (2026-12-31) */
+.svc button,.info button{padding:0 0 12px;overflow:hidden;position:relative}
+.svc button img.ph,.info button img.ph{width:100%;height:76px;object-fit:cover;display:block;margin-bottom:9px;background:#e8f5e9}
+.info button img.ph{height:64px}
+.svc button .ic,.info button .ic{display:inline;font-size:19px;margin:0 4px 0 0}
+.svc .dot{z-index:2;top:8px}
+@media(max-width:560px){.svc button img.ph{height:62px}.info button img.ph{height:54px}}
 </style>
 </head>
 <body>
@@ -99361,6 +99527,9 @@ __SITE_NAME__मा नेपालका सबै ७७ जिल्लाक
 <label>मोबाइल नम्बर *</label><input id="pMobile" inputmode="tel" placeholder="98XXXXXXXX">
 <label>WhatsApp नम्बर (फरक भए मात्र)</label><input id="pWhatsapp" inputmode="tel">
 <label>फोटो (क्यामेराबाट खिच्न पनि मिल्छ)</label><input id="pPhoto" type="file" accept="image/*" capture="environment">
+<label>ठाउँ (गाउँ/टोल, इच्छा भए मात्र)</label><input id="pPlace" maxlength="120" placeholder="जस्तै: बेनी बजार नजिक">
+<div class="row"><button class="btn secondary" type="button" id="pGps">📍 मेरो लोकेसन राख्नुहोस्</button></div>
+<p class="muted" id="pGpsStatus">लोकेसन राखे ग्राहकले नक्सामा ठाउँ देख्छन्। नराखे जिल्ला मात्र देखिन्छ।</p>
 <p class="muted">नाम र नम्बर विज्ञापनमा सबैले देख्छन्।</p>
 <div class="row"><button class="btn" id="pSubmit">विज्ञापन हाल्नुहोस्</button>
 <button class="btn secondary" onclick="closeModal('postModal')">रद्द गर्नुहोस्</button></div>
@@ -99637,7 +99806,7 @@ const TILES=[
  ["पशुपन्छी","घोडा पाउने","/assets/item-horse.jpg","घोडा"],
  ["अन्न-दाल","अन्नबाली पाउने","/assets/tile-grain.jpg"],["बीउ","बीउ पाउने","/assets/item-vegetable-seed.jpg"],
  ["मल","मल पाउने","/assets/tile-seed.jpg"],["मेसिन","औजार पाउने","/assets/tile-tractor.jpg"],
- ["ढुवानी","ढुवानी पाउने","/assets/item-tractor-transport.jpg"],["अन्य","अन्य पाउने",""]];
+ ["ढुवानी","ढुवानी पाउने","/assets/item-tractor-transport.jpg"],["अन्य","अन्य पाउने","/assets/tile-other.jpg"]];
 let tileQuery="";
 $("tiles").innerHTML=TILES.map(([cat,label,img,q],i)=>`
  <button class="tile" data-i="${i}">${img?`<img src="${img}" alt="${esc(label)}" loading="lazy">`
@@ -99809,7 +99978,7 @@ function cardHtml(l,i){const fav=favorites().includes(l.id);return `
   ${l.photoUrl?`<img src="${esc(l.photoUrl)}" alt="${esc(l.title)}" loading="lazy">`
    :`<div class="emoji" aria-hidden="true">${PRODUCT_ICON[l.title]||EMOJI[l.category]||"📦"}</div>`}
   <div class="body"><button class="fav" title="मनपरेको" onclick="event.stopPropagation();toggleFav('${esc(l.id)}')">${fav?"❤️":"🤍"}</button>
-   <div class="type">${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)}</div>
+   <div class="type">${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)}${l.place?" · 📍 "+esc(l.place):""}</div>
    <strong>${esc(l.title)}</strong>
    <div class="price">रु. ${neNum(l.price)} / ${esc(l.unit)}</div>
   </div></div>`;}
@@ -99837,7 +100006,8 @@ function showDetail(i){pushNav("detail:"+i);
   ${l.photoUrl?`<img class="main" src="${esc(l.photoUrl)}" alt="${esc(l.title)}">`:""}
   <h2>${esc(l.title)}</h2>
   <p class="price">रु. ${neNum(l.price)} / ${esc(l.unit)}</p>
-  <p>${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)} जिल्ला</p>
+  <p>${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)} जिल्ला${l.place?" · 📍 "+esc(l.place):""}</p>
+  <div class="row"><a class="btn secondary" target="_blank" rel="noopener" style="text-align:center;text-decoration:none" href="https://www.google.com/maps/search/?api=1&query=${l.lat!=null?l.lat+","+l.lng:encodeURIComponent((l.place?l.place+", ":"")+l.district+", Nepal")}">📍 लोकेसन हेर्नुहोस् (नक्सा)</a></div>
   <p>${esc(l.description||"")}</p>
   ${`<p><strong>${esc(l.sellerName)}</strong><br>📱 ${esc(l.mobile)}</p>
      <div class="row"><a class="btn" href="tel:+977${esc(l.mobile)}">📞 फोन गर्नुहोस्</a>
@@ -99861,7 +100031,19 @@ function addOrder(i){const l=listings[i];const orders=store.get("orders",[]);
  toast("Order राखियो। बेच्नेसँग च्याट/फोनमा कुरा गरेर पक्का गर्नुहोस्।");}
 
 // ---- post listing ----
+let postLat=null,postLng=null;
+$("pGps").onclick=()=>{
+ if(!navigator.geolocation){toast("यो फोनमा लोकेसन छैन। ठाउँ लेख्नुहोस्।");return;}
+ $("pGpsStatus").textContent="लोकेसन लिँदै… अनुमति मागे दिनुहोस्।";
+ navigator.geolocation.getCurrentPosition(pos=>{
+  postLat=Math.round(pos.coords.latitude*100000)/100000;
+  postLng=Math.round(pos.coords.longitude*100000)/100000;
+  $("pGpsStatus").textContent="✅ लोकेसन राखियो। विज्ञापनमा नक्सा देखिन्छ।";
+ },()=>{$("pGpsStatus").textContent="लोकेसन भएन। ठाउँ लेख्नुहोस्, जिल्ला देखिन्छ।";},
+ {timeout:15000});};
 function openPost(type){pushNav("post:"+type);$("pType").value=type;
+ postLat=null;postLng=null;$("pPlace").value="";
+ $("pGpsStatus").textContent="लोकेसन राखे ग्राहकले नक्सामा ठाउँ देख्छन्। नराखे जिल्ला मात्र देखिन्छ।";
  $("postTitle").textContent=type==="sell"?"म बेच्छु — विज्ञापन हाल्नुहोस्":"म किन्छु — विज्ञापन हाल्नुहोस्";
  $("pName").value=store.get("name","");$("pMobile").value=store.get("mobile","");
  $("pDistrict").value=store.get("district","काठमाडौँ");
@@ -99882,24 +100064,108 @@ $("pSubmit").onclick=async()=>{
   category:$("pCategory").value,district:$("pDistrict").value,
   price:Number($("pPrice").value),unit:$("pUnit").value,
   description:$("pDesc").value.trim(),sellerName:$("pName").value.trim(),
-  mobile:$("pMobile").value.trim(),whatsapp:$("pWhatsapp").value.trim()};
+  mobile:$("pMobile").value.trim(),whatsapp:$("pWhatsapp").value.trim(),
+  place:$("pPlace").value.trim()};
+ if(postLat!=null){body.lat=postLat;body.lng=postLng;}
  const photo=await photoBase64($("pPhoto").files[0]);
  if(photo)body.photoBase64=photo;
  try{const d=await api("/api/listings",{method:"POST",body:JSON.stringify(body)});
   if(d.listing&&d.ownerToken){const t=ownerTokens();t[d.listing.id]=d.ownerToken;
    store.set("owner_tokens",t);}
+  if(d.listing)saveAdBackup(body,d.listing.id);
   store.set("name",body.sellerName);store.set("mobile",body.mobile);
   renderProfile();closeModal("postModal");toast("विज्ञापन हालियो! धन्यवाद।");load();
  }catch(e){$("pError").textContent=e.message;}};
+// ---- विज्ञापन ब्याकअप: निःशुल्क सर्भर restart/update हुँदा विज्ञापन
+// हराउन सक्छ, त्यसैले आफ्नो विज्ञापन यही ब्राउजरमा पनि राखिन्छ र
+// हराए एक थिचाइमा फेरि हाल्न मिल्छ। फाइल डाउनलोड गरेर अर्को
+// फोन/ब्राउजरमा पनि सार्न मिल्छ। ----
+function adBackups(){return store.get("ad_backups",[]);}
+function writeAdBackups(all){
+ try{localStorage.setItem("khb_ad_backups",JSON.stringify(all));return true;}
+ catch(e){const slim=all.map(x=>{const y={...x};delete y.photoBase64;return y;});
+  try{localStorage.setItem("khb_ad_backups",JSON.stringify(slim));return true;}
+  catch(e2){return false;}}}
+function saveAdBackup(body,listingId){
+ const b={...body,listingId,savedAt:Date.now()};
+ if(b.photoBase64&&b.photoBase64.length>700000)delete b.photoBase64;
+ const all=adBackups().filter(x=>x.listingId!==listingId);
+ all.unshift(b);writeAdBackups(all.slice(0,15));}
+async function restoreAd(i){
+ const all=adBackups();const b=all[i];if(!b)return false;
+ const body={...b};delete body.listingId;delete body.savedAt;
+ try{const d=await api("/api/listings",{method:"POST",body:JSON.stringify(body)});
+  if(d.listing&&d.ownerToken){const t=ownerTokens();
+   t[d.listing.id]=d.ownerToken;store.set("owner_tokens",t);}
+  if(d.listing){b.listingId=d.listing.id;b.savedAt=Date.now();
+   writeAdBackups(all);}
+  return true;
+ }catch(e){toast(e.message);return false;}}
+async function restoreOneAd(i){
+ toast("विज्ञापन फेरि हाल्दै…");
+ if(await restoreAd(i)){toast("विज्ञापन फेरि हालियो! सबैले देख्छन्।");
+  renderProfile();load();openMyAds();}}
+async function restoreAllAds(){
+ const all=adBackups();let ok=0;
+ for(let i=0;i<all.length;i++){if(await restoreAd(i))ok++;}
+ toast(ok?neNum(ok)+" वटा विज्ञापन फेरि हालियो!":"फेरि हाल्न सकिएन।");
+ renderProfile();load();openMyAds();}
+function downloadAdBackup(){
+ const data=JSON.stringify({app:"__SITE_NAME__",kind:"ad-backup",
+  exportedAt:new Date().toISOString(),backups:adBackups()},null,1);
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([data],{type:"application/json"}));
+ a.download="kisan-haat-bazaar-backup.json";a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+ toast("ब्याकअप फाइल डाउनलोड भयो। सुरक्षित राख्नुहोस्।");}
+function importAdBackup(input){
+ const f=input.files[0];if(!f)return;
+ const r=new FileReader();
+ r.onload=()=>{try{const d=JSON.parse(r.result);
+   const list=Array.isArray(d)?d:(d.backups||[]);
+   const clean=list.filter(x=>x&&x.title&&x.category&&x.district)
+    .map(x=>({...x,savedAt:x.savedAt||Date.now()}));
+   if(!clean.length)throw new Error("empty");
+   const key=x=>[x.title,x.mobile,x.price,x.savedAt].join("|");
+   const have=new Set(adBackups().map(key));
+   const merged=[...clean.filter(x=>!have.has(key(x))),...adBackups()];
+   writeAdBackups(merged.slice(0,15));
+   toast("ब्याकअप राखियो। हराएको विज्ञापन फेरि हाल्नुहोस्।");
+   openMyAds();
+  }catch(e){toast("यो ब्याकअप फाइल मिलेन।");}};
+ r.readAsText(f);}
 async function openMyAds(){
  const mine=Object.keys(ownerTokens());
- let html='<p class="muted">यो ब्राउजरबाट हालेका विज्ञापन मात्र देखिन्छन्।</p>';
+ const backups=adBackups();
+ let html=`<div class="notice"><strong>विज्ञापन हराउँदैन:</strong>
+  तपाईंको विज्ञापन यही ब्राउजरमा ब्याकअप पनि बस्छ। निःशुल्क सर्भर
+  update/restart हुँदा सर्भरबाट हराए यहाँबाट एक थिचाइमा फेरि
+  हाल्न मिल्छ। ब्याकअप फाइल डाउनलोड गरेर सुरक्षित राख्नुहोस्।</div>
+  <div class="row"><button class="btn secondary" onclick="downloadAdBackup()">⬇️ ब्याकअप फाइल डाउनलोड</button>
+  <button class="btn secondary" onclick="document.getElementById('adBackupFile').click()">⬆️ ब्याकअप फाइल राख्नुहोस्</button></div>
+  <input id="adBackupFile" type="file" accept="application/json,.json" hidden
+   onchange="importAdBackup(this)">
+  <p class="muted">यो ब्राउजरबाट हालेका विज्ञापन मात्र देखिन्छन्।</p>`;
  try{const d=await api("/api/listings?limit=100");
+  const serverIds=new Set((d.listings||[]).map(l=>l.id));
   const my=(d.listings||[]).filter(l=>mine.includes(l.id));
   html+=my.length?my.map(l=>`<div class="kv"><span><strong>${esc(l.title)}</strong><br>
-   <span class="muted">${esc(l.district)} · रु. ${neNum(l.price)}/${esc(l.unit)}</span></span>
+   <span class="muted">${esc(l.district)} · रु. ${neNum(l.price)}/${esc(l.unit)} · ✅ सर्भरमा छ</span></span>
    <button class="btn danger" onclick="deleteMyAd('${esc(l.id)}')">हटाउनुहोस्</button></div>`).join("")
-   :'<p>अहिलेसम्म विज्ञापन हाल्नुभएको छैन। “म बेच्छु” थिचेर हाल्नुहोस्।</p>';
+   :'<p>सर्भरमा अहिले तपाईंको विज्ञापन देखिएन।</p>';
+  const missing=backups.map((b,i)=>({b,i}))
+   .filter(x=>!x.b.listingId||!serverIds.has(x.b.listingId));
+  if(missing.length){
+   html+=`<h3>⚠️ सर्भरबाट हराएको विज्ञापन (${neNum(missing.length)})</h3>
+    <p class="muted">ब्याकअपबाट फेरि हाल्नुहोस्, सबैले फेरि देख्छन्।</p>`+
+    missing.map(({b,i})=>`<div class="kv"><span><strong>${esc(b.title)}</strong><br>
+     <span class="muted">${esc(b.district)} · रु. ${neNum(b.price)}/${esc(b.unit)}</span></span>
+     <button class="btn" onclick="restoreOneAd(${i})">फेरि हाल्नुहोस्</button></div>`).join("")+
+    (missing.length>1?`<div class="row"><button class="btn" onclick="restoreAllAds()">सबै फेरि हाल्नुहोस्</button></div>`:"");
+  }else if(backups.length){
+   html+='<p class="muted">✅ ब्याकअपका सबै विज्ञापन सर्भरमा छन्।</p>';}
+  if(!my.length&&!backups.length)
+   html+='<p>अहिलेसम्म विज्ञापन हाल्नुभएको छैन। “म बेच्छु” थिचेर हाल्नुहोस्।</p>';
  }catch(e){html+='<p>'+esc(e.message)+"</p>";}
  openPage("मेरा विज्ञापन",html);}
 async function deleteMyAd(id){
@@ -99908,6 +100174,7 @@ async function deleteMyAd(id){
    headers:{"X-Owner-Token":ownerTokens()[id]||""}});
   const d=await r.json();if(!r.ok)throw new Error(d.error||"हटाउन सकिएन");
   const t=ownerTokens();delete t[id];store.set("owner_tokens",t);
+  writeAdBackups(adBackups().filter(x=>x.listingId!==id));
   renderProfile();openMyAds();load();
  }catch(e){toast(e.message);}}
 
@@ -99974,7 +100241,7 @@ async function pollMsgs(){
    div.innerHTML=(voice?`🎤 भ्वाइस मेसेज (${neNum(Math.max(1,Math.round((m.durationMs||0)/1000)))} सेकेन्ड)<br>
      <button class="btn" style="margin-top:6px" onclick="playVoice(this,'${m.audioUrl}')">▶ सुन्नुहोस्</button>`
      :esc(text))+(invite?`<br><button class="btn" style="margin-top:6px"
-     onclick="joinCall('${invite[1]}','${invite[2]}','${invite[3]||""}')">
+     onclick="joinCall('${invite[1]}','${invite[2]}','${invite[3]||""}','${activeConv.id}',${mine})">
      ${mine?"कलमा फर्कनुहोस्":"📞 कलमा जोडिनुहोस्"}</button>`:"");
    $("chatMsgs").appendChild(div);});
   if(d.messages.length){const b=$("chatMsgs");
@@ -100047,9 +100314,9 @@ async function playVoice(btn,url){
 // (2) per-side fallback/manual host switching, which put caller and
 // receiver in the same room name on DIFFERENT hosts = two empty
 // rooms. The server now embeds the host in the invite and both
-// sides join exactly that host+room. jitsi-1.belnet.be (Belnet) is
+// sides join exactly that host+room. jitsi.belnet.be (Belnet) is
 // free, no account, no time limit.
-const CALL_HOST="jitsi-1.belnet.be";
+const CALL_HOST="jitsi.belnet.be";
 function callUrl(type,room,host){
  const name=encodeURIComponent(store.get("name","__SITE_NAME__"));
  const videoMuted=type==="video"?"false":"true";
@@ -100057,27 +100324,37 @@ function callUrl(type,room,host){
  return `https://${h}/${room}#config.prejoinPageEnabled=false`+
   `&config.startWithVideoMuted=${videoMuted}&config.startWithAudioMuted=false`+
   `&config.disableDeepLinking=true&config.requireDisplayName=false&config.enableLobbyChat=false&config.hideLobbyButton=true&config.disableInviteFunctions=true&userInfo.displayName=%22${name}%22`;}
-function openCallTab(win,type,room,host){
- const url=callUrl(type,room,host);
- if(!win||win.closed){location.href=url;return;}
- try{win.location.href=url;}catch(e){location.href=url;}}
+// Direct in-page call (Messenger/imo style): our own /call page
+// in a full-screen overlay — no new tab (in-app browsers dropped
+// it and the call "cut"), no lobby, no OK steps. Tokens go in the
+// URL fragment only.
+function openCallOverlay(type,room,convId,caller){
+ closeCallOverlay();
+ const frag=new URLSearchParams({conv:convId,room,type,
+  caller:caller?"1":"0",name:store.get("name",""),
+  ut:userToken(),ot:Object.values(ownerTokens()).join(",")});
+ const el=document.createElement("div");el.id="callOverlay";
+ el.style.cssText="position:fixed;inset:0;z-index:9998;background:#0b2e16";
+ el.innerHTML=`<iframe title="कल" allow="microphone; camera; autoplay"
+  style="width:100%;height:100%;border:0" src="/call#${frag}"></iframe>
+  <button onclick="closeCallOverlay()" style="position:fixed;top:10px;left:10px;
+  background:#c62828;color:#fff;border:0;border-radius:999px;
+  padding:12px 20px;font-size:16px;font-weight:700">✕ बन्द</button>`;
+ document.body.appendChild(el);}
+function closeCallOverlay(){const el=$("callOverlay");if(el)el.remove();}
+window.addEventListener("message",e=>{
+ if(e.data==="khb-call-ended")setTimeout(closeCallOverlay,800);});
 async function startCall(type,preWin){
- if(!activeConv){if(preWin&&!preWin.closed)preWin.close();return;}
- // Open the tab NOW, inside the tap: mobile browsers block
- // window.open() after an await (popup blocker).
- const win=preWin||window.open("about:blank","_blank");
+ if(preWin&&!preWin.closed)preWin.close();
+ if(!activeConv)return;
  try{const d=await api(`/api/conversations/${activeConv.id}/call`,
    {method:"POST",body:JSON.stringify({type})});
   pollMsgs();
-  openCallTab(win,type,d.room,d.host);
- }catch(e){if(win&&!win.closed)win.close();toast(e.message);}}
-function joinCall(type,room,host){
- // Accept/join: open the call URL directly inside the tap (no
- // about:blank hop, which in-app browsers can drop), same
- // host+room the caller is in.
- const url=callUrl(type,room,host);
- const w=window.open(url,"_blank");
- if(!w||w.closed)location.href=url;}
+  openCallOverlay(type,d.room,activeConv.id,true);
+ }catch(e){toast(e.message);}}
+function joinCall(type,room,host,convId,caller){
+ openCallOverlay(type,room,convId||(activeConv&&activeConv.id)||"",
+  !!caller);}
 $("voiceCallBtn").onclick=()=>startCall("voice");
 $("voiceMsgBtn").onclick=()=>$("voiceRecBtn").click();
 $("phoneCallBtn").onclick=e=>{if(!$("phoneCallBtn").getAttribute("href")){
@@ -100184,7 +100461,7 @@ function showRinging(c){
  setTimeout(()=>{if(ringConv&&ringConv.incomingCall.room===ic.room){
   ringMarkSeen(ic.room);stopRinging();}},60000);
  $("ringAccept").onclick=()=>{ringMarkSeen(ic.room);stopRinging();
-  joinCall(ic.type,ic.room,ic.host);};
+  joinCall(ic.type,ic.room,ic.host,c.id,false);};
  $("ringReject").onclick=async()=>{ringMarkSeen(ic.room);stopRinging();
   try{await api(`/api/conversations/${c.id}/messages`,
    {method:"POST",body:JSON.stringify({body:"📵 कल अस्वीकार गरियो।"})});
@@ -100211,6 +100488,33 @@ async function openChatsSoft(){if(chatsRefreshing)return;chatsRefreshing=true;
  try{await openChats();}finally{chatsRefreshing=false;}}
 refreshConvBadge();setInterval(refreshConvBadge,3000);
 
+// ---- हरेक सेवा/जानकारी टाइलको मिल्दो फोटो ----
+const TILE_PHOTOS={"मेरो Profile":"/assets/hero.jpg","Message / Call":"/assets/item-info-bazaar.jpg",
+"Order / Delivery":"/assets/item-pickup.jpg","Notification":"/assets/item-info-weather.jpg",
+"मनपरेको सामान":"/assets/tile-fruit.jpg","हिसाब किताब":"/assets/item-info-word.jpg",
+"फोटोबाट रोग":"/assets/item-disease-late-blight.jpg","सहायता भिडियो":"/assets/hero.jpg",
+"ठगी गुनासो":"/assets/item-info-market.jpg","भाउ सूचना":"/assets/item-info-bazaar.jpg",
+"ढुवानी हिसाब":"/assets/item-mini-truck.jpg","ऋण हिसाब":"/assets/item-info-payment.jpg",
+"दूध रेकर्ड":"/assets/item-milk.jpg","पशु तौल अनुमान":"/assets/item-ox.jpg",
+"बीउ हिसाब":"/assets/item-paddy-seed.jpg","बाली पात्रो reminder":"/assets/item-paddy.jpg",
+"विशेषज्ञलाई सोध्नुहोस्":"/assets/item-info-vet.jpg","मौसम सचेतना":"/assets/item-info-weather.jpg",
+"रोग उपचार":"/assets/item-disease-late-blight.jpg","औषधि प्रयोग":"/assets/item-sprayer.jpg",
+"तालिम":"/assets/item-tomato-seed.jpg","बाख्रा र घाँस":"/assets/tile-goat.jpg",
+"घाँस गाइड":"/assets/item-maize.jpg","तौल नाप्ने तरिका":"/assets/item-ox.jpg",
+"गाई हेरचाह":"/assets/tile-cow.jpg","भैंसी हेरचाह":"/assets/tile-buffalo.jpg",
+"बाख्रा हेरचाह":"/assets/item-goat-jamunapari.jpg","कुखुरा हेरचाह":"/assets/tile-chicken.jpg",
+"सुँगुर हेरचाह":"/assets/item-pig.jpg","घोडा हेरचाह":"/assets/item-horse.jpg",
+"सरकारी भेटेरिनरी":"/assets/item-info-vet.jpg","मल–बीउ":"/assets/tile-seed.jpg",
+"बाली पात्रो":"/assets/item-paddy.jpg","बीउ दर":"/assets/item-paddy-seed.jpg",
+"माटो परीक्षण":"/assets/item-organic-manure.jpg","बीमा":"/assets/item-cow-jersey.jpg",
+"सेवा र अनुदान":"/assets/tile-tractor.jpg","सचेतना":"/assets/item-mini-truck.jpg",
+"सहायता":"/assets/hero.jpg","मौसम":"/assets/item-info-weather.jpg",
+"बजार भाउ":"/assets/item-info-bazaar.jpg","बजार ठाउँ":"/assets/item-info-market.jpg",
+"अनलाइन भुक्तानी":"/assets/item-info-payment.jpg","मलको मात्रा":"/assets/item-urea.jpg",
+"Word फाइलहरू":"/assets/item-info-word.jpg"};
+function tilePhoto(label){const p=TILE_PHOTOS[label];
+ return p?`<img class="ph" src="${p}" alt="${esc(label)} फोटो" loading="lazy">`:"";}
+
 // ---- customer services ----
 const SERVICES=[
  ["👤","मेरो Profile",openProfile],
@@ -100223,7 +100527,7 @@ const SERVICES=[
  ["🎥","सहायता भिडियो",openVideos],
  ["🚩","ठगी गुनासो",openFraud]];
 $("svcGrid").innerHTML=SERVICES.map(([ic,label],i)=>
- `<button onclick="SERVICES[${i}][2]()"><span class="ic">${ic}</span>${esc(label)}${label==="Notification"?'<span class="dot" id="notifDot" style="display:none"></span>':""}</button>`).join("");
+ `<button onclick="SERVICES[${i}][2]()">${tilePhoto(label)}<span class="ic">${ic}</span>${esc(label)}${label==="Notification"?'<span class="dot" id="notifDot" style="display:none"></span>':""}</button>`).join("");
 function openOrders(){
  const orders=store.get("orders",[]);
  openPage("Order / Delivery",orders.length?orders.map((o,i)=>`
@@ -100309,15 +100613,18 @@ function openCalc(){
    ${qty?`<br><span class="muted">प्रति एकाइ खर्च रु. ${neNum(Math.round(cost/qty))} — योभन्दा कममा नबेच्नुहोस्।</span>`:""}</div>`;};}
 function delLedger(i){const rows=store.get("ledger",[]);rows.splice(i,1);
  store.set("ledger",rows);window._renderLedger&&window._renderLedger();}
-// ---- रोग उपचार + फोटोबाट रोग (लक्षण-आधारित सहयोग, AI निदान होइन) ----
-const DISEASES=[{"host": "धान", "name": "धानको ब्लास्ट (मरुवा)", "tags": ["spot", "yellow", "stunted"], "signs": "पातमा आँखा आकारका खैरा दाग, बीच सेतो/खैरो, किनारा खैरो; बाला को डाँठ कालो भएर बाला झुक्ने/सुक्ने।", "cause": "ढुसी (Pyricularia) — चिसो रात, बिहान शीत, युरिया बढी हुँदा छिटो फैलिन्छ।", "prevent": "रोग सहने जात, स्वस्थ बीउ, युरिया बाँडेर मात्र, खेतमा पानीको निकास, रोगी बोट हटाउने।", "treat": "रोगी पात/बोट हटाएर जलाउनुहोस्; युरिया थप नहाल्नुहोस्; खेत सुक्न नदिई हल्का पानी राख्नुहोस्।", "medicine": "प्राविधिक सल्लाहमा ट्राइसाइक्लाजोल वा कार्बेन्डाजिम समूहको ढुसीनाशक लेबलको मात्रामा (सामान्यतया १ ग्राम/लिटर पानी वरपर) छर्कने गरिन्छ — लेबल नै मान्नुहोस्।", "expert": "बालामा लागेको वा छिटो फैलिएको भए तुरुन्त कृषि प्राविधिकलाई देखाउनुहोस्।"}, {"host": "धान", "name": "धानको ब्याक्टेरियल पात झुल्सा", "tags": ["yellow", "wilt", "spot"], "signs": "पातको टुप्पो/किनाराबाट पहेँलो हुँदै सुक्ने, लहर जस्तो किनारा; बिहान पातमा चिप्लो थोपा।", "cause": "ब्याक्टेरिया (Xanthomonas) — आँधी/असिना पछि र युरिया बढी हुँदा बढ्छ।", "prevent": "रोग सहने जात, बीउ उपचार, युरिया बाँड्ने, खेतको पानी बग्ने व्यवस्था।", "treat": "युरिया रोक्नुहोस्, खेतको पानी केही दिन सुकाएर फेरि हाल्नुहोस्, रोगी पात नछुनुहोस्/हात धुनुहोस्।", "medicine": "कपर अक्सिक्लोराइड समूह लेबलअनुसार (सामान्यतया २.५–३ ग्राम/लिटर) प्रयोग गरिन्छ; एन्टिबायोटिक आफैँ नहाल्नुहोस्।", "expert": "पूरे खेतमा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "धान", "name": "धानको गबारो कीरा (डेड हार्ट)", "tags": ["insect", "wilt", "yellow"], "signs": "मुख्य गाँज ओइलाएर सुक्ने (डेड हार्ट), बाला सेतो/खाली (व्हाइट हेड); डाँठभित्र लार्भा।", "cause": "गबारो पुतलीको लार्भाले डाँठभित्र खाएर।", "prevent": "फेरोमोन/बत्ती पासो, अण्डा समूह टिप्ने, कटानपछि ठुटा जलाउने/जोत्ने, सन्तुलित मल।", "treat": "सुकिसकेका गाँज टिपेर नष्ट गर्नुहोस्; पासो राख्नुहोस्; मित्र कीरा (माकुरा) जोगाउनुहोस्।", "medicine": "आवश्यक भए प्राविधिक सल्लाहमा दानादार/झोल कीटनाशक लेबलको मात्रामा मात्र; फूल फुलेको बेला नछर्कनुहोस्।", "expert": "१०% भन्दा बढी गाँज सुके प्राविधिकलाई देखाउनुहोस्।"}, {"host": "मकै", "name": "मकैको फौजी कीरा (फाल आर्मीवर्म)", "tags": ["insect", "hole", "stunted"], "signs": "पातमा प्वालै प्वाल, गुभोभित्र लार्भा र उसको दिसा (भुस जस्तो); राति खाने, दिउँसो लुक्ने।", "cause": "फौजी कीराको लार्भा — छिटो फैलिने आक्रामक कीरा।", "prevent": "हप्तामा २ पटक गुभो जाँच्ने, अण्डा/लार्भा हातले टिप्ने, बत्ती/फेरोमोन पासो, झार सफा।", "treat": "सानो लार्भा हातले टिपेर नष्ट गर्नुहोस्; गुभोमा खरानी/बालुवा हाल्ने घरेलु उपायले मद्दत गर्छ; नीम झोल छर्कनुहोस्।", "medicine": "बढी भए इमामेक्टिन बेन्जोएट/स्पिनोस्याड समूह लेबलअनुसार गुभोमा पुग्ने गरी; एउटै औषधि दोहोर्‍याएर नहाल्नुहोस्।", "expert": "धेरै बोटमा देखिए तुरुन्त कृषि शाखामा खबर गर्नुहोस्।"}, {"host": "मकै", "name": "मकैको पात झुल्सा (लिफ ब्लाइट)", "tags": ["spot", "yellow", "stunted"], "signs": "तल्ला पातबाट लामा खैरा/सुक्खा दाग माथि सर्दै जाने, पात सुक्ने।", "cause": "ढुसी — न्यानो चिस्यान र बाक्लो रोपाइँमा बढ्छ।", "prevent": "रोग सहने जात, बाली चक्र, रोगी अवशेष हटाउने, दूरी मिलाउने।", "treat": "रोगी तल्ला पात हटाउनुहोस्, हावा चल्ने बनाउनुहोस्, सन्तुलित मल दिनुहोस्।", "medicine": "म्यान्कोजेब समूह लेबलअनुसार (सामान्यतया २–२.५ ग्राम/लिटर) सुरुवाती अवस्थामा।", "expert": "माथिल्ला पातमा पुगे प्राविधिकलाई देखाउनुहोस्।"}, {"host": "गोलभेँडा", "name": "गोलभेँडाको डढुवा (लेट ब्लाइट)", "tags": ["spot", "rot", "wilt", "white"], "signs": "पातमा पानीले भिजेजस्ता ठूला खैरा दाग, पछाडि सेतो ढुसी; डाँठ/फलमा खैरो कुहिने; चिसो-ओसिलो मौसममा २–३ दिनमै सखाप।", "cause": "ढुसीजस्तै जीव (Phytophthora) — चिसो र ओस/वर्षामा छिटो।", "prevent": "दूरी, थाङ्ग्रो, बिहान पानी जरामा मात्र, रोगी बोट तुरुन्त हटाउने, आलुसँग नजिक नराख्ने।", "treat": "रोगी बोट झोलामा हालेर खेतबाहिर जलाउनुहोस्; पात भिज्ने गरी पानी नदिनुहोस्।", "medicine": "रोकथाममा म्यान्कोजेब/क्लोरोथालोनिल, लागिसकेपछि मेटाल्याक्सिल-मिश्रित समूह — सबै लेबलको मात्रामा, पर्खने समय पालना गरेर।", "expert": "देखिनेबित्तिकै प्राविधिकलाई देखाउनुहोस् — ढिलो गरे बाली जान्छ।"}, {"host": "गोलभेँडा", "name": "गोलभेँडा ब्याक्टेरियल ओइलाउने", "tags": ["wilt", "yellow"], "signs": "पात हरियो छँदै पूरै बिरुवा एक्कासि ओइलाउने; डाँठ काटेर पानीमा राख्दा सेतो धागो जस्तो निस्कने।", "cause": "माटोको ब्याक्टेरिया (Ralstonia) — तातो चिसो माटोमा।", "prevent": "बाली चक्र (गोलभेँडा/आलु/खुर्सानी नदोहोर्‍याउने), स्वस्थ बिरुवा, निकास, रोगी बोट हटाउने।", "treat": "रोगी बोट जरासहित उखेलेर जलाउनुहोस्; त्यो ठाउँमा चुन/सुक्खा राख्नुहोस्; औजार सफा गर्नुहोस्।", "medicine": "यसको भरपर्दो औषधि छैन — औषधिमा पैसा नफाल्नुहोस्; ट्राइकोडर्मा/जैविक मलले माटो सुधार्नुहोस्।", "expert": "धेरै बोट ओइलाए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "गोलभेँडा", "name": "गोलभेँडा फल गबारो", "tags": ["insect", "hole", "rot"], "signs": "फलमा प्वाल, भित्र लार्भा खाएर कुहिने; पात/फूलमा पनि खाने।", "cause": "गबारो पुतलीको लार्भा।", "prevent": "फेरोमोन पासो, रोगी फल टिपेर नष्ट, जाली/झोला (bagging), गेंदा रोप्ने।", "treat": "प्वाल परेका फल टिपेर गाड्नुहोस्; नीम झोल छर्कनुहोस्; पासो राख्नुहोस्।", "medicine": "आवश्यक भए इमामेक्टिन/स्पिनोस्याड समूह लेबलअनुसार, टिप्नुअघिको पर्खने समय पालना गरेर।", "expert": "फलको १०% भन्दा बढी बिग्रे प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "आलु", "name": "आलुको डढुवा (लेट ब्लाइट)", "tags": ["spot", "rot", "white", "wilt"], "signs": "पातमा खैरा दाग र पछाडि सेतो ढुसी, डाँठ कालो; दाना कुहिने र गन्हाउने।", "cause": "Phytophthora — चिसो ओसिलो मौसममा महामारी जस्तो फैलिन्छ।", "prevent": "स्वस्थ बीउ दाना, दूरी, माटो चढाउने, रोगी बोट हटाउने, वर्षाअघि रोकथाम।", "treat": "रोगी बोट हटाएर जलाउनुहोस्; खन्नुअघि झार/पात काटेर सुकाउनुहोस्; कुहिएको दाना छुट्ट्याउनुहोस्।", "medicine": "म्यान्कोजेब/क्लोरोथालोनिल रोकथाममा, मेटाल्याक्सिल-मिश्रित लागेपछि — लेबलअनुसार मात्र।", "expert": "देखिनेबित्तिकै प्राविधिकलाई देखाउनुहोस्।"}, {"host": "आलु", "name": "आलुको दाद (कमन स्क्याब)", "tags": ["spot", "rot"], "signs": "दानाको बोक्रामा खस्रा खैरा दाद/खाल्डा; स्वादमा असर कम तर बजार मूल्य घट्ने।", "cause": "माटोको ब्याक्टेरिया — सुख्खा, क्षारीय माटोमा बढी।", "prevent": "बाली चक्र, बीउ उपचार, दाना बन्ने बेला हल्का चिस्यान, ताजा गोबर मल नहाल्ने।", "treat": "दाद लागेको दाना बीउमा प्रयोग नगर्नुहोस्; माटो परीक्षण गराउनुहोस्।", "medicine": "औषधिले खासै काम गर्दैन — रोकथाम नै उपाय हो।", "expert": "बीउ छान्नुअघि प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "काउली/बन्दा", "name": "काउलीको कालो कुहिने (ब्ल्याक रट)", "tags": ["yellow", "wilt", "rot"], "signs": "पातको किनाराबाट V-आकारमा पहेँलो हुँदै नसाहरू काला हुने; फूल कुहिने।", "cause": "ब्याक्टेरिया (Xanthomonas) — बीउबाट सर्ने।", "prevent": "स्वस्थ/उपचार गरिएको बीउ, बाली चक्र, रोगी बोट हटाउने, पानी पातमा नपार्ने।", "treat": "रोगी बोट हटाउनुहोस्; औजार/हात सफा गर्नुहोस्; निकास मिलाउनुहोस्।", "medicine": "कपर समूह लेबलअनुसार सुरुवातमा मात्र केही मद्दत; मुख्य उपाय रोकथाम हो।", "expert": "ब्याडमै देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "काउली/बन्दा", "name": "हीरा कीरा (डायमन्ड ब्याक मोथ)", "tags": ["insect", "hole"], "signs": "पातमा साना प्वाल, पछाडि हरिया साना लार्भा; फूलमा पस्ने।", "cause": "साना पुतलीका लार्भा — विषादीमा छिटो प्रतिरोध बन्ने।", "prevent": "जाली, पासो, लार्भा हातले टिप्ने, नीम, बाली चक्र।", "treat": "लार्भा टिपेर नष्ट गर्नुहोस्; नीम झोल (तेल ५ मि.लि./लिटर वरपर, लेबल हेरेर) छर्कनुहोस्।", "medicine": "Bt (ब्यासिलस थुरिन्जिएन्सिस) जैविक औषधि राम्रो विकल्प; रासायनिक चाहिए समूह फेरेर लेबलअनुसार।", "expert": "फूलमा पसे प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "खुर्सानी", "name": "खुर्सानी फल कुहिने (एन्थ्राक्नोज)", "tags": ["rot", "spot"], "signs": "पाकेको फलमा गाडिएका खैरा/काला दाग, बीचमा साना काला थोप्ला; फल झर्ने।", "cause": "ढुसी (Colletotrichum) — वर्षा/ओसमा बढ्छ।", "prevent": "स्वस्थ बीउ, दूरी, रोगी फल हटाउने, बिहान पानी।", "treat": "रोगी फल टिपेर जलाउनुहोस्; झरेका फल खेतमा नराख्नुहोस्।", "medicine": "कार्बेन्डाजिम/म्यान्कोजेब समूह लेबलअनुसार (सामान्यतया १–२ ग्राम/लिटर), पर्खने समय पालना गरेर।", "expert": "धेरै फल बिग्रे प्राविधिकलाई देखाउनुहोस्।"}, {"host": "खुर्सानी", "name": "खुर्सानी पात बटारिने (थ्रिप्स/भाइरस)", "tags": ["curl", "yellow", "stunted", "insect"], "signs": "पात बटारिने/खुम्चिने, पहेँलो-रेखा, बिरुवा नबढ्ने; पातमुनि साना कीरा।", "cause": "थ्रिप्स/सेतो झिँगाले सार्ने भाइरस वा कीराकै क्षति।", "prevent": "जाली ब्याड, पहेँलो/नीलो टाँसिने पासो, रोगी बोट हटाउने, झार सफा।", "treat": "रोगी बोट हटाउनुहोस्; नीम/साबुनपानी छर्कनुहोस्; पासो राख्नुहोस्।", "medicine": "भाइरसको औषधि छैन; कीरा नियन्त्रणका लागि लेबलअनुसारको कीटनाशक प्राविधिक सल्लाहमा मात्र।", "expert": "धेरै बोटमा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "लाही र सेतो झिँगा", "tags": ["insect", "curl", "yellow", "white"], "signs": "पातमुनि साना हरिया/काला कीरा वा सेता झिँगा उड्ने; पात पहेँलो, चिप्लो कालो ढुसी।", "cause": "रस चुस्ने कीरा; भाइरस पनि सार्न सक्छन्।", "prevent": "पहेँलो टाँसिने पासो, जाली, मित्र कीरा जोगाउने, झार सफा।", "treat": "पानीको फोहोराले धुने, साबुनपानी/नीम झोल छर्कने; बढी लागेको पात हटाउने।", "medicine": "आवश्यक भए लेबलअनुसारको कीटनाशक, फूल/मौरीको समय जोगाएर।", "expert": "भाइरसका लक्षण देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "फलफूल", "name": "फल कुहाउने झिँगा (फ्रुट फ्लाई)", "tags": ["insect", "rot", "hole"], "signs": "फलमा सानो प्वाल/दाग, भित्र सेता औँसा, फल पाक्नुअघि झर्ने/कुहिने।", "cause": "फल झिँगाले फलभित्र फुल पारेर।", "prevent": "झरेका फल गाड्ने, झोला लगाउने (bagging), मिथाइल युजेनोल पासो, बगैँचा सफा।", "treat": "कुहिएका फल टिपेर गहिरो गाड्नुहोस्; पासो राख्नुहोस्; पाकेको फल समयमै टिप्नुहोस्।", "medicine": "प्रोटिन बेट/पासो प्राविधिक सल्लाहमा; फलमा सिधै विषादी छर्कनु राम्रो होइन।", "expert": "बगैँचाभरि फैलिए कृषि शाखामा खबर गर्नुहोस्।"}, {"host": "गाई/भैंसी", "name": "थुनेलो (म्यास्टाइटिस)", "tags": ["milk", "animal_fever"], "signs": "थुन सुन्निने/तातो/दुख्ने, दूधमा फाटा/रगत/पानी जस्तो, दूध घट्ने।", "cause": "थुनबाट पस्ने ब्याक्टेरिया — सरसफाइ कमजोर हुँदा।", "prevent": "दुहुनुअघि-पछि थुन धुने/डिप गर्ने, सफा हात, सुख्खा गोठ, बिरामी गाई अन्तिममा दुहुने।", "treat": "थुन सफा राख्नुहोस्, दूध छुट्टै फाल्नुहोस् (नबेच्ने/नखुवाउने), चिसो पानीले सेक्ने।", "medicine": "आफैँ एन्टिबायोटिक नदिनुहोस् — भेटेरिनरीले जाँचेर मात्र औषधि र दूध फाल्ने समय भन्छन्।", "expert": "देखिनेबित्तिकै भेटेरिनरीलाई देखाउनुहोस्; ज्वरो/खाना नखाए तुरुन्त।"}, {"host": "गाई/भैंसी", "name": "खुट्टा-मुख रोग (FMD)", "tags": ["mouth_foot", "animal_fever", "milk"], "signs": "मुख/जिब्रो र खुरको बीचमा फोका/घाउ, र्‍याल बग्ने, लङ्गडाउने, दूध घट्ने, ज्वरो।", "cause": "भाइरस — अत्यन्त छिटो सर्ने, मान्छे/सामानबाट पनि।", "prevent": "नियमित खोप, नयाँ जनावर छुट्टै राख्ने, गोठ सरसफाइ, बिरामी छुट्टै।", "treat": "बिरामी छुट्टै राख्नुहोस्, नरम घाँस/पानी दिनुहोस्, घाउ सफा राख्नुहोस्; आवतजावत रोक्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीको सल्लाहमा मात्र।", "expert": "शङ्का लाग्नेबित्तिकै पशु सेवा केन्द्रमा तुरुन्त खबर गर्नुहोस्।"}, {"host": "कुखुरा", "name": "रानीखेत रोग", "tags": ["breathing", "animal_diarrhea", "death"], "signs": "सास फेर्न गाह्रो/घ्यारघ्यार, हरियो झाडापखाला, घाँटी बटारिने, एक्कासि धेरै मर्ने।", "cause": "भाइरस — खोप नलगाएको बथानमा विनाशकारी।", "prevent": "तालिकाअनुसार खोप (सबैभन्दा महत्त्वपूर्ण), नयाँ कुखुरा छुट्टै, सरसफाइ, आगन्तुक रोक।", "treat": "बिरामी छुट्टै, मरेका गाड्ने/जलाउने, खोर र सामान निसङ्क्रमण गर्ने।", "medicine": "औषधि छैन; एन्टिबायोटिकले भाइरस निको हुँदैन — भेटेरिनरी सल्लाह लिनुहोस्।", "expert": "धेरै मर्न थाले तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "कुखुरा", "name": "कोक्सिडियोसिस (रगत झाडापखाला)", "tags": ["animal_diarrhea", "death", "stunted"], "signs": "रगत मिसिएको झाडापखाला, झोक्राउने, प्वाँख फुलाउने, नबढ्ने — विशेषगरी चल्ला/बढ्दो उमेरमा।", "cause": "आन्द्राको परजीवी — ओसिलो सोतरमा बढ्छ।", "prevent": "सुख्खा सोतर, सफा पानी, भीड नगर्ने, दानामा रोकथामको व्यवस्था प्राविधिक सल्लाहमा।", "treat": "सोतर फेरेर सुख्खा राख्नुहोस्, सफा पानी दिनुहोस्, बिरामी छुट्टै राख्नुहोस्।", "medicine": "एम्प्रोलियम समूहको औषधि भेटेरिनरी/प्राविधिक सल्लाह र लेबलअनुसार पानीमा।", "expert": "रगत झाडा देखिए छिटो प्राविधिकलाई देखाउनुहोस्।"}, {"host": "बाख्रा", "name": "PPR (बाख्राको महामारी)", "tags": ["animal_fever", "animal_diarrhea", "breathing", "death"], "signs": "उच्च ज्वरो, मुखमा घाउ, आँखा/नाकबाट पानी, झाडापखाला, निमोनिया, धेरै मर्ने।", "cause": "भाइरस — बाख्रा/भेडामा छिटो सर्ने।", "prevent": "नियमित PPR खोप, नयाँ बाख्रा २ हप्ता छुट्टै, बिरामी छुट्टै।", "treat": "बिरामी छुट्टै, नरम खाना/पानी, मुख सफा; बथान आवतजावत रोक्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै पशु सेवा केन्द्रमा तुरुन्त खबर गर्नुहोस्।"}, {"host": "बाख्रा", "name": "जुका/आन्तरिक परजीवी", "tags": ["stunted", "animal_diarrhea", "yellow"], "signs": "नबढ्ने, दुब्लाउने, झाडापखाला, आँखाको पर्दा सेतो (रगत कमी), पेट फुल्ने।", "cause": "पेटका जुका — चरन/ओसिलो ठाउँबाट।", "prevent": "३–४ महिनामा जुकाको औषधि तालिका, चरन घुमाउने, सफा पानी, दिसा परीक्षण।", "treat": "पौष्टिक घाँस/दाना, सफा पानी; कमजोर बाख्रा छुट्टै हेरचाह।", "medicine": "एल्बेन्डाजोल/आइभरमेक्टिन समूह तौलअनुसार भेटेरिनरी सल्लाहमा; गर्भिणीलाई सबै औषधि मिल्दैन।", "expert": "दुब्लाउँदै गए/मर्न थाले भेटेरिनरीलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "भन्टा फल तथा डाँठ गबारो", "tags": ["insect", "hole", "rot", "wilt"], "signs": "डाँठको टुप्पो ओइलाउने, फलमा प्वाल र भित्र लार्भा/कुहिने — उत्पादन घट्छ।", "cause": "पुतलीको लार्भा डाँठ/फलभित्र पसेर खान्छ।", "prevent": "फेरोमोन पासो, ओइलाएको टुप्पो र प्वाल परेको फल टिपेर नष्ट, बाली चक्र।", "treat": "प्राथमिक उपचार: ओइलाएको टुप्पो काटेर र बिग्रेको फल टिपेर गाड्नुहोस्/जलाउनुहोस्, नीम झोल छर्कनुहोस्।", "medicine": "बढी भए इमामेक्टिन/स्पिनोस्याड समूह लेबलअनुसार, पर्खने समय पालना गरेर।", "expert": "धेरै फल बिग्रे कृषि प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "काँक्रो/फर्सी डाउनी मिल्ड्यु", "tags": ["yellow", "spot", "white"], "signs": "पातमा कोण आकारका पहेँला दाग, पछाडि खैरो/बैजनी ढुसी, पात सुक्ने।", "cause": "ढुसीजस्तै जीव, ओसिलो/चिसो मौसममा छिटो।", "prevent": "दूरी, थाङ्ग्रो, बिहान जरामा पानी, रोगी पात हटाउने।", "treat": "प्राथमिक उपचार: रोगी पात हटाउनुहोस्, पात भिज्ने गरी पानी नदिनुहोस्, हावा चल्ने बनाउनुहोस्।", "medicine": "म्यान्कोजेब/मेटाल्याक्सिल-मिश्रित समूह लेबलअनुसार सुरुवातमै।", "expert": "छिटो फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "सिमी/बोडी रस्ट (सिन्दुरे रोग)", "tags": ["spot", "yellow"], "signs": "पातमुनि खैरा/राता फोका जस्ता थोप्ला, पात पहेँलो भएर झर्ने।", "cause": "ढुसी, ओस र न्यानो मौसम।", "prevent": "रोग सहने जात, दूरी, रोगी अवशेष हटाउने, बाली चक्र।", "treat": "प्राथमिक उपचार: बढी लागेको पात हटाउनुहोस्, बिहान मात्र पानी दिनुहोस्।", "medicine": "म्यान्कोजेब/हेक्साकोनाजोल समूह लेबलअनुसार प्राविधिक सल्लाहमा।", "expert": "फूल/कोसा बेलामा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "प्याज/लसुन डढुवा र रस्ट", "tags": ["spot", "yellow", "white"], "signs": "पातमा सेता/पहेँला दाग, टुप्पो सुक्ने, गानो सानो हुने।", "cause": "ढुसी, ओसिलो चिसो मौसम।", "prevent": "स्वस्थ गानो/बीउ, दूरी, निकास, बाली चक्र।", "treat": "प्राथमिक उपचार: रोगी पात हटाउनुहोस्, पानी जम्न नदिनुहोस्।", "medicine": "म्यान्कोजेब समूह लेबलअनुसार, टाँसिने पदार्थ मिसाएर प्राविधिक सल्लाहमा।", "expert": "धेरै फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "अदुवा कुहिने (राइजोम रट)", "tags": ["wilt", "yellow", "rot"], "signs": "पात पहेँलो, डाँठ ढल्ने, गानो नरम कुहिएर गन्हाउने।", "cause": "माटोको ढुसी/ब्याक्टेरिया, पानी जमेको ठाउँमा बढी।", "prevent": "स्वस्थ गानो, उठेको ड्याङ, निकास, बाली चक्र, बीउ उपचार।", "treat": "प्राथमिक उपचार: रोगी बोट गानोसहित उखेलेर हटाउनुहोस्, पानी निकास खोल्नुहोस्।", "medicine": "ट्राइकोडर्मा/जैविक उपचार प्राविधिक सल्लाहमा; कुहिसकेपछि औषधिले बचाउँदैन।", "expert": "धेरै बोटमा देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "च्याउ हरियो ढुसी", "tags": ["white", "rot", "spot"], "signs": "झोलामा हरियो/कालो ढुसी, च्याउ नउम्रिने वा कुहिने।", "cause": "दूषित पराल/बीउ, सरसफाइ कमजोर।", "prevent": "राम्ररी उमालेको पराल, सफा हात/कोठा, राम्रो बीउ।", "treat": "प्राथमिक उपचार: ढुसी लागेको झोला छुट्टै फाल्नुहोस्, कोठा सफा/सुक्खा राख्नुहोस्।", "medicine": "झोलामा विषादी नहाल्नुहोस्; बीउ/परालको गुणस्तर सुधार्नुहोस्।", "expert": "बारम्बार भए च्याउ प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "गाई/भैंसी", "name": "भ्यागुते रोग (HS)", "tags": ["animal_fever", "breathing", "death"], "signs": "उच्च ज्वरो, घाँटी/छाती सुन्निने, सास गाह्रो, र्‍याल, एक्कासि मर्न सक्ने।", "cause": "ब्याक्टेरिया, वर्षायाम/तनावमा बढी।", "prevent": "वर्षाअघि नियमित खोप, सुख्खा गोठ, बिरामी छुट्टै।", "treat": "प्राथमिक उपचार: बिरामी छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस् — घरेलु औषधिमा नअल्झनुहोस्।", "medicine": "एन्टिबायोटिक भेटेरिनरीले जाँचेर मात्र, छिटो दिए बच्न सक्छ।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "गाई/भैंसी", "name": "चरचरे रोग (BQ)", "tags": ["animal_fever", "death", "stunted"], "signs": "ज्वरो, तिघ्रा/काँध सुन्निने, छुँदा चरचर आवाज, लङ्गडाउने, छिटो मृत्यु।", "cause": "माटोको ब्याक्टेरिया, विशेषगरी युवा पशुमा।", "prevent": "नियमित खोप, घाउ सफा राख्ने।", "treat": "प्राथमिक उपचार: जनावर नचलाउनुहोस्, छुट्टै राखेर तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "सुरुवातमै भेटेरिनरी उपचारले मात्र बच्ने सम्भावना।", "expert": "तुरुन्त खबर गर्नुहोस् — ढिलो गरे बच्दैन।"}, {"host": "गाई/भैंसी", "name": "पेट फुल्ने (अफरा/ब्लोट)", "tags": ["stunted", "breathing", "animal_fever"], "signs": "बायाँ कोख फुल्ने, बेचैनी, सास गाह्रो, खाना नखाने।", "cause": "हरियो कोसेबाली धेरै खाएर ग्यास जम्ने।", "prevent": "कोसेबाली एक तिहाइभन्दा बढी नखुवाउने, नयाँ घाँस बिस्तारै, पराल मिसाउने।", "treat": "प्राथमिक उपचार: हिँडाउनुहोस्, कोख मसाज गर्नुहोस्, भेटेरिनरीलाई तुरुन्त फोन गर्नुहोस्; आफैँ पेट छेड्नु हुँदैन।", "medicine": "ग्यास घटाउने औषधि भेटेरिनरी सल्लाहमा मात्र।", "expert": "सास गाह्रो/ढल्न थाले आपतकालीन रूपमा भेटेरिनरी बोलाउनुहोस्।"}, {"host": "गाई/भैंसी", "name": "दूध ज्वरो (मिल्क फिभर)", "tags": ["milk", "death", "stunted"], "signs": "ब्याएपछि उठ्न नसक्ने, घाँटी बटारेर बस्ने, कान चिसो, दूध घट्ने।", "cause": "रगतमा क्याल्सियम घटेर, ब्याएको १–३ दिनमा।", "prevent": "ब्याउनुअघि सन्तुलित खनिज, मोटो नबनाउने।", "treat": "प्राथमिक उपचार: जनावरलाई छातीको भरमा बसाउनुहोस्, न्यानो राख्नुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "क्याल्सियम सुई भेटेरिनरीले मात्र दिन्छन् — आफैँ नदिनुहोस्।", "expert": "उठ्न नसके तुरुन्त भेटेरिनरी।"}, {"host": "गाई/भैंसी", "name": "नाम्ले/जुका (परजीवी)", "tags": ["stunted", "animal_diarrhea", "yellow", "milk"], "signs": "दुब्लाउने, दूध घट्ने, झाडापखाला, चिउँडोमुनि सुन्निने, रगत कमी।", "cause": "चरन/पानीबाट सर्ने परजीवी।", "prevent": "तालिकामा जुकाको औषधि, सफा पानी, चरन घुमाउने, दिसा परीक्षण।", "treat": "प्राथमिक उपचार: पौष्टिक घाँस/दाना र सफा पानी दिनुहोस्, कमजोर छुट्टै हेरचाह।", "medicine": "एल्बेन्डाजोल/आइभरमेक्टिन तौलअनुसार भेटेरिनरी सल्लाहमा।", "expert": "दुब्लाउँदै गए भेटेरिनरीलाई देखाउनुहोस्।"}, {"host": "गाई/भैंसी", "name": "साल नझर्ने / ब्याउने समस्या", "tags": ["milk", "animal_fever"], "signs": "ब्याएको १२ घण्टापछि पनि साल झुन्डिने, गन्हाउने, ज्वरो आउन सक्ने।", "cause": "पोषण/सङ्क्रमण/क्याल्सियम कमी।", "prevent": "सन्तुलित खनिज, सफा ब्याउने ठाउँ।", "treat": "प्राथमिक उपचार: साल तान्नु हुँदैन, सफा राख्नुहोस्, भेटेरिनरी बोलाउनुहोस्।", "medicine": "औषधि भेटेरिनरीले जाँचेर मात्र।", "expert": "१२ घण्टा नाघे वा ज्वरो आए तुरुन्त भेटेरिनरी।"}, {"host": "गाई/भैंसी", "name": "ब्रुसेलोसिस (तुहिने रोग)", "tags": ["death", "milk"], "signs": "गर्भ तुहिने, साल अड्किने, दूध घट्ने; मान्छेलाई पनि सर्न सक्छ।", "cause": "ब्याक्टेरिया, तुहिएको भ्रूण/सालबाट सर्ने।", "prevent": "खोप कार्यक्रम, नयाँ जनावर परीक्षण, तुहिएको सामग्री सुरक्षित विसर्जन।", "treat": "प्राथमिक उपचार: जनावर छुट्टै, तुहिएको भ्रूण/साल हातले नछुने, पञ्जा लगाएर गाड्ने, पशु सेवा केन्द्रमा खबर।", "medicine": "आफैँ औषधि नदिनुहोस्; परीक्षण भेटेरिनरीबाट।", "expert": "तुहिएमा तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "सुँगुर", "name": "स्वाइन फिभर (CSF)", "tags": ["animal_fever", "death", "animal_diarrhea"], "signs": "उच्च ज्वरो, खाना नखाने, छालामा राता दाग, झाडापखाला, धेरै मर्ने।", "cause": "भाइरस — खोप नलगाएको बथानमा छिटो सर्ने।", "prevent": "नियमित खोप, नयाँ सुँगुर छुट्टै राख्ने, खोर सरसफाइ।", "treat": "प्राथमिक उपचार: बिरामी छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त खबर गर्नुहोस्।"}, {"host": "सुँगुर", "name": "पाठाको झाडापखाला", "tags": ["animal_diarrhea", "death", "stunted"], "signs": "पाठामा पानी जस्तो झाडा, दुब्लाउने, पानी कमी भए मर्न सक्ने।", "cause": "ब्याक्टेरिया/भाइरस र फोहोर खोर, चिसो।", "prevent": "सफा सुख्खा खोर, आमाको खोप/पोषण, सफा पानी।", "treat": "प्राथमिक उपचार: न्यानो सुख्खा ठाउँ, जीवनजल/इलेक्ट्रोलाइट पानी, आमासँगै राख्ने।", "medicine": "औषधि भेटेरिनरी सल्लाहमा मात्र, आफैँ एन्टिबायोटिक नदिनुहोस्।", "expert": "रगत झाडा वा धेरै पाठा बिरामी भए तुरुन्त भेटेरिनरी।"}, {"host": "घोडा", "name": "कोलिक (पेट दुख्ने)", "tags": ["animal_fever", "death"], "signs": "भुइँमा लडिबुडी गर्ने, पेटतिर हेर्ने, पसिना, खाना नखाने — आपतकालीन हुन सक्छ।", "cause": "खाना/पानी परिवर्तन, जुका, पेटमा ग्यास वा बन्द।", "prevent": "नियमित खाना-पानी, जुकाको औषधि तालिका, दाँत जाँच।", "treat": "प्राथमिक उपचार: खाना रोक्नुहोस्, बिस्तारै हिँडाउनुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्; आफैँ औषधि नदिनुहोस्।", "medicine": "दुखाइ/उपचार भेटेरिनरीले जाँचेर मात्र।", "expert": "लडिबुडी गरे तुरुन्त भेटेरिनरी — ढिलो गरे ज्यान जान सक्छ।"}, {"host": "घोडा", "name": "टिटानस", "tags": ["death", "animal_fever"], "signs": "मांसपेशी कडा हुने, जबडा बन्द हुने, कान ठाडो, घाउपछि देखिने।", "cause": "घाउबाट पस्ने ब्याक्टेरियाको विष।", "prevent": "नियमित टिटानस खोप, घाउ तुरुन्त सफा गर्ने।", "treat": "प्राथमिक उपचार: घाउ सफा राख्नुहोस्, शान्त अँध्यारो ठाउँमा राखेर तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "एन्टिटक्सिन/औषधि भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त भेटेरिनरी।"}];
-const DISEASE_SYMPTOMS=[["spot", "दाग देखिएको छ"], ["yellow", "पात/शरीर पहेँलो भएको छ"], ["wilt", "ओइलाउने / झर्ने"], ["insect", "कीरा देखिएको छ"], ["rot", "कुहिएको छ"], ["white", "सेतो धुलो/ढुसी देखिएको छ"], ["hole", "प्वाल परेको छ"], ["curl", "पात बटारिएको/खुम्चिएको छ"], ["stunted", "नबढेको / पुड्को भएको छ"], ["animal_fever", "जनावरलाई ज्वरो / खाना नखाने"], ["animal_diarrhea", "झाडापखाला भएको छ"], ["milk", "दूध घटेको / थुन सुन्निएको छ"], ["mouth_foot", "मुख/खुट्टामा फोका-घाउ छ"], ["breathing", "सास फेर्न गाह्रो / घ्यारघ्यार"], ["death", "एक्कासि मर्न थालेको छ"]];
-const DISEASE_HOSTS=["धान", "मकै", "गोलभेँडा", "आलु", "काउली/बन्दा", "खुर्सानी", "साग/अन्य तरकारी", "फलफूल", "गाई/भैंसी", "कुखुरा", "बाख्रा", "सुँगुर", "घोडा"];
+// ---- रोग उपचार + फोटोबाट रोग (फोटोको रङबाट अनुमान, AI निदान होइन) ----
+const DISEASES=[{"host": "धान", "name": "धानको ब्लास्ट (मरुवा)", "tags": ["spot", "yellow", "stunted"], "signs": "पातमा आँखा आकारका खैरा दाग, बीच सेतो/खैरो, किनारा खैरो; बाला को डाँठ कालो भएर बाला झुक्ने/सुक्ने।", "cause": "ढुसी (Pyricularia) — चिसो रात, बिहान शीत, युरिया बढी हुँदा छिटो फैलिन्छ।", "prevent": "रोग सहने जात, स्वस्थ बीउ, युरिया बाँडेर मात्र, खेतमा पानीको निकास, रोगी बोट हटाउने।", "treat": "रोगी पात/बोट हटाएर जलाउनुहोस्; युरिया थप नहाल्नुहोस्; खेत सुक्न नदिई हल्का पानी राख्नुहोस्।", "medicine": "प्राविधिक सल्लाहमा ट्राइसाइक्लाजोल वा कार्बेन्डाजिम समूहको ढुसीनाशक लेबलको मात्रामा (सामान्यतया १ ग्राम/लिटर पानी वरपर) छर्कने गरिन्छ — लेबल नै मान्नुहोस्।", "expert": "बालामा लागेको वा छिटो फैलिएको भए तुरुन्त कृषि प्राविधिकलाई देखाउनुहोस्।"}, {"host": "धान", "name": "धानको ब्याक्टेरियल पात झुल्सा", "tags": ["yellow", "wilt", "spot"], "signs": "पातको टुप्पो/किनाराबाट पहेँलो हुँदै सुक्ने, लहर जस्तो किनारा; बिहान पातमा चिप्लो थोपा।", "cause": "ब्याक्टेरिया (Xanthomonas) — आँधी/असिना पछि र युरिया बढी हुँदा बढ्छ।", "prevent": "रोग सहने जात, बीउ उपचार, युरिया बाँड्ने, खेतको पानी बग्ने व्यवस्था।", "treat": "युरिया रोक्नुहोस्, खेतको पानी केही दिन सुकाएर फेरि हाल्नुहोस्, रोगी पात नछुनुहोस्/हात धुनुहोस्।", "medicine": "कपर अक्सिक्लोराइड समूह लेबलअनुसार (सामान्यतया २.५–३ ग्राम/लिटर) प्रयोग गरिन्छ; एन्टिबायोटिक आफैँ नहाल्नुहोस्।", "expert": "पूरे खेतमा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "धान", "name": "धानको गबारो कीरा (डेड हार्ट)", "tags": ["insect", "wilt", "yellow"], "signs": "मुख्य गाँज ओइलाएर सुक्ने (डेड हार्ट), बाला सेतो/खाली (व्हाइट हेड); डाँठभित्र लार्भा।", "cause": "गबारो पुतलीको लार्भाले डाँठभित्र खाएर।", "prevent": "फेरोमोन/बत्ती पासो, अण्डा समूह टिप्ने, कटानपछि ठुटा जलाउने/जोत्ने, सन्तुलित मल।", "treat": "सुकिसकेका गाँज टिपेर नष्ट गर्नुहोस्; पासो राख्नुहोस्; मित्र कीरा (माकुरा) जोगाउनुहोस्।", "medicine": "आवश्यक भए प्राविधिक सल्लाहमा दानादार/झोल कीटनाशक लेबलको मात्रामा मात्र; फूल फुलेको बेला नछर्कनुहोस्।", "expert": "१०% भन्दा बढी गाँज सुके प्राविधिकलाई देखाउनुहोस्।"}, {"host": "मकै", "name": "मकैको फौजी कीरा (फाल आर्मीवर्म)", "tags": ["insect", "hole", "stunted"], "signs": "पातमा प्वालै प्वाल, गुभोभित्र लार्भा र उसको दिसा (भुस जस्तो); राति खाने, दिउँसो लुक्ने।", "cause": "फौजी कीराको लार्भा — छिटो फैलिने आक्रामक कीरा।", "prevent": "हप्तामा २ पटक गुभो जाँच्ने, अण्डा/लार्भा हातले टिप्ने, बत्ती/फेरोमोन पासो, झार सफा।", "treat": "सानो लार्भा हातले टिपेर नष्ट गर्नुहोस्; गुभोमा खरानी/बालुवा हाल्ने घरेलु उपायले मद्दत गर्छ; नीम झोल छर्कनुहोस्।", "medicine": "बढी भए इमामेक्टिन बेन्जोएट/स्पिनोस्याड समूह लेबलअनुसार गुभोमा पुग्ने गरी; एउटै औषधि दोहोर्‍याएर नहाल्नुहोस्।", "expert": "धेरै बोटमा देखिए तुरुन्त कृषि शाखामा खबर गर्नुहोस्।"}, {"host": "मकै", "name": "मकैको पात झुल्सा (लिफ ब्लाइट)", "tags": ["spot", "yellow", "stunted"], "signs": "तल्ला पातबाट लामा खैरा/सुक्खा दाग माथि सर्दै जाने, पात सुक्ने।", "cause": "ढुसी — न्यानो चिस्यान र बाक्लो रोपाइँमा बढ्छ।", "prevent": "रोग सहने जात, बाली चक्र, रोगी अवशेष हटाउने, दूरी मिलाउने।", "treat": "रोगी तल्ला पात हटाउनुहोस्, हावा चल्ने बनाउनुहोस्, सन्तुलित मल दिनुहोस्।", "medicine": "म्यान्कोजेब समूह लेबलअनुसार (सामान्यतया २–२.५ ग्राम/लिटर) सुरुवाती अवस्थामा।", "expert": "माथिल्ला पातमा पुगे प्राविधिकलाई देखाउनुहोस्।"}, {"host": "गोलभेँडा", "name": "गोलभेँडाको डढुवा (लेट ब्लाइट)", "tags": ["spot", "rot", "wilt", "white"], "signs": "पातमा पानीले भिजेजस्ता ठूला खैरा दाग, पछाडि सेतो ढुसी; डाँठ/फलमा खैरो कुहिने; चिसो-ओसिलो मौसममा २–३ दिनमै सखाप।", "cause": "ढुसीजस्तै जीव (Phytophthora) — चिसो र ओस/वर्षामा छिटो।", "prevent": "दूरी, थाङ्ग्रो, बिहान पानी जरामा मात्र, रोगी बोट तुरुन्त हटाउने, आलुसँग नजिक नराख्ने।", "treat": "रोगी बोट झोलामा हालेर खेतबाहिर जलाउनुहोस्; पात भिज्ने गरी पानी नदिनुहोस्।", "medicine": "रोकथाममा म्यान्कोजेब/क्लोरोथालोनिल, लागिसकेपछि मेटाल्याक्सिल-मिश्रित समूह — सबै लेबलको मात्रामा, पर्खने समय पालना गरेर।", "expert": "देखिनेबित्तिकै प्राविधिकलाई देखाउनुहोस् — ढिलो गरे बाली जान्छ।"}, {"host": "गोलभेँडा", "name": "गोलभेँडा ब्याक्टेरियल ओइलाउने", "tags": ["wilt", "yellow"], "signs": "पात हरियो छँदै पूरै बिरुवा एक्कासि ओइलाउने; डाँठ काटेर पानीमा राख्दा सेतो धागो जस्तो निस्कने।", "cause": "माटोको ब्याक्टेरिया (Ralstonia) — तातो चिसो माटोमा।", "prevent": "बाली चक्र (गोलभेँडा/आलु/खुर्सानी नदोहोर्‍याउने), स्वस्थ बिरुवा, निकास, रोगी बोट हटाउने।", "treat": "रोगी बोट जरासहित उखेलेर जलाउनुहोस्; त्यो ठाउँमा चुन/सुक्खा राख्नुहोस्; औजार सफा गर्नुहोस्।", "medicine": "यसको भरपर्दो औषधि छैन — औषधिमा पैसा नफाल्नुहोस्; ट्राइकोडर्मा/जैविक मलले माटो सुधार्नुहोस्।", "expert": "धेरै बोट ओइलाए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "गोलभेँडा", "name": "गोलभेँडा फल गबारो", "tags": ["insect", "hole", "rot"], "signs": "फलमा प्वाल, भित्र लार्भा खाएर कुहिने; पात/फूलमा पनि खाने।", "cause": "गबारो पुतलीको लार्भा।", "prevent": "फेरोमोन पासो, रोगी फल टिपेर नष्ट, जाली/झोला (bagging), गेंदा रोप्ने।", "treat": "प्वाल परेका फल टिपेर गाड्नुहोस्; नीम झोल छर्कनुहोस्; पासो राख्नुहोस्।", "medicine": "आवश्यक भए इमामेक्टिन/स्पिनोस्याड समूह लेबलअनुसार, टिप्नुअघिको पर्खने समय पालना गरेर।", "expert": "फलको १०% भन्दा बढी बिग्रे प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "आलु", "name": "आलुको डढुवा (लेट ब्लाइट)", "tags": ["spot", "rot", "white", "wilt"], "signs": "पातमा खैरा दाग र पछाडि सेतो ढुसी, डाँठ कालो; दाना कुहिने र गन्हाउने।", "cause": "Phytophthora — चिसो ओसिलो मौसममा महामारी जस्तो फैलिन्छ।", "prevent": "स्वस्थ बीउ दाना, दूरी, माटो चढाउने, रोगी बोट हटाउने, वर्षाअघि रोकथाम।", "treat": "रोगी बोट हटाएर जलाउनुहोस्; खन्नुअघि झार/पात काटेर सुकाउनुहोस्; कुहिएको दाना छुट्ट्याउनुहोस्।", "medicine": "म्यान्कोजेब/क्लोरोथालोनिल रोकथाममा, मेटाल्याक्सिल-मिश्रित लागेपछि — लेबलअनुसार मात्र।", "expert": "देखिनेबित्तिकै प्राविधिकलाई देखाउनुहोस्।"}, {"host": "आलु", "name": "आलुको दाद (कमन स्क्याब)", "tags": ["spot", "rot"], "signs": "दानाको बोक्रामा खस्रा खैरा दाद/खाल्डा; स्वादमा असर कम तर बजार मूल्य घट्ने।", "cause": "माटोको ब्याक्टेरिया — सुख्खा, क्षारीय माटोमा बढी।", "prevent": "बाली चक्र, बीउ उपचार, दाना बन्ने बेला हल्का चिस्यान, ताजा गोबर मल नहाल्ने।", "treat": "दाद लागेको दाना बीउमा प्रयोग नगर्नुहोस्; माटो परीक्षण गराउनुहोस्।", "medicine": "औषधिले खासै काम गर्दैन — रोकथाम नै उपाय हो।", "expert": "बीउ छान्नुअघि प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "काउली/बन्दा", "name": "काउलीको कालो कुहिने (ब्ल्याक रट)", "tags": ["yellow", "wilt", "rot"], "signs": "पातको किनाराबाट V-आकारमा पहेँलो हुँदै नसाहरू काला हुने; फूल कुहिने।", "cause": "ब्याक्टेरिया (Xanthomonas) — बीउबाट सर्ने।", "prevent": "स्वस्थ/उपचार गरिएको बीउ, बाली चक्र, रोगी बोट हटाउने, पानी पातमा नपार्ने।", "treat": "रोगी बोट हटाउनुहोस्; औजार/हात सफा गर्नुहोस्; निकास मिलाउनुहोस्।", "medicine": "कपर समूह लेबलअनुसार सुरुवातमा मात्र केही मद्दत; मुख्य उपाय रोकथाम हो।", "expert": "ब्याडमै देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "काउली/बन्दा", "name": "हीरा कीरा (डायमन्ड ब्याक मोथ)", "tags": ["insect", "hole"], "signs": "पातमा साना प्वाल, पछाडि हरिया साना लार्भा; फूलमा पस्ने।", "cause": "साना पुतलीका लार्भा — विषादीमा छिटो प्रतिरोध बन्ने।", "prevent": "जाली, पासो, लार्भा हातले टिप्ने, नीम, बाली चक्र।", "treat": "लार्भा टिपेर नष्ट गर्नुहोस्; नीम झोल (तेल ५ मि.लि./लिटर वरपर, लेबल हेरेर) छर्कनुहोस्।", "medicine": "Bt (ब्यासिलस थुरिन्जिएन्सिस) जैविक औषधि राम्रो विकल्प; रासायनिक चाहिए समूह फेरेर लेबलअनुसार।", "expert": "फूलमा पसे प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "खुर्सानी", "name": "खुर्सानी फल कुहिने (एन्थ्राक्नोज)", "tags": ["rot", "spot"], "signs": "पाकेको फलमा गाडिएका खैरा/काला दाग, बीचमा साना काला थोप्ला; फल झर्ने।", "cause": "ढुसी (Colletotrichum) — वर्षा/ओसमा बढ्छ।", "prevent": "स्वस्थ बीउ, दूरी, रोगी फल हटाउने, बिहान पानी।", "treat": "रोगी फल टिपेर जलाउनुहोस्; झरेका फल खेतमा नराख्नुहोस्।", "medicine": "कार्बेन्डाजिम/म्यान्कोजेब समूह लेबलअनुसार (सामान्यतया १–२ ग्राम/लिटर), पर्खने समय पालना गरेर।", "expert": "धेरै फल बिग्रे प्राविधिकलाई देखाउनुहोस्।"}, {"host": "खुर्सानी", "name": "खुर्सानी पात बटारिने (थ्रिप्स/भाइरस)", "tags": ["curl", "yellow", "stunted", "insect"], "signs": "पात बटारिने/खुम्चिने, पहेँलो-रेखा, बिरुवा नबढ्ने; पातमुनि साना कीरा।", "cause": "थ्रिप्स/सेतो झिँगाले सार्ने भाइरस वा कीराकै क्षति।", "prevent": "जाली ब्याड, पहेँलो/नीलो टाँसिने पासो, रोगी बोट हटाउने, झार सफा।", "treat": "रोगी बोट हटाउनुहोस्; नीम/साबुनपानी छर्कनुहोस्; पासो राख्नुहोस्।", "medicine": "भाइरसको औषधि छैन; कीरा नियन्त्रणका लागि लेबलअनुसारको कीटनाशक प्राविधिक सल्लाहमा मात्र।", "expert": "धेरै बोटमा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "लाही र सेतो झिँगा", "tags": ["insect", "curl", "yellow", "white"], "signs": "पातमुनि साना हरिया/काला कीरा वा सेता झिँगा उड्ने; पात पहेँलो, चिप्लो कालो ढुसी।", "cause": "रस चुस्ने कीरा; भाइरस पनि सार्न सक्छन्।", "prevent": "पहेँलो टाँसिने पासो, जाली, मित्र कीरा जोगाउने, झार सफा।", "treat": "पानीको फोहोराले धुने, साबुनपानी/नीम झोल छर्कने; बढी लागेको पात हटाउने।", "medicine": "आवश्यक भए लेबलअनुसारको कीटनाशक, फूल/मौरीको समय जोगाएर।", "expert": "भाइरसका लक्षण देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "फलफूल", "name": "फल कुहाउने झिँगा (फ्रुट फ्लाई)", "tags": ["insect", "rot", "hole"], "signs": "फलमा सानो प्वाल/दाग, भित्र सेता औँसा, फल पाक्नुअघि झर्ने/कुहिने।", "cause": "फल झिँगाले फलभित्र फुल पारेर।", "prevent": "झरेका फल गाड्ने, झोला लगाउने (bagging), मिथाइल युजेनोल पासो, बगैँचा सफा।", "treat": "कुहिएका फल टिपेर गहिरो गाड्नुहोस्; पासो राख्नुहोस्; पाकेको फल समयमै टिप्नुहोस्।", "medicine": "प्रोटिन बेट/पासो प्राविधिक सल्लाहमा; फलमा सिधै विषादी छर्कनु राम्रो होइन।", "expert": "बगैँचाभरि फैलिए कृषि शाखामा खबर गर्नुहोस्।"}, {"host": "गाई/भैंसी", "name": "थुनेलो (म्यास्टाइटिस)", "tags": ["milk", "animal_fever"], "signs": "थुन सुन्निने/तातो/दुख्ने, दूधमा फाटा/रगत/पानी जस्तो, दूध घट्ने।", "cause": "थुनबाट पस्ने ब्याक्टेरिया — सरसफाइ कमजोर हुँदा।", "prevent": "दुहुनुअघि-पछि थुन धुने/डिप गर्ने, सफा हात, सुख्खा गोठ, बिरामी गाई अन्तिममा दुहुने।", "treat": "थुन सफा राख्नुहोस्, दूध छुट्टै फाल्नुहोस् (नबेच्ने/नखुवाउने), चिसो पानीले सेक्ने।", "medicine": "आफैँ एन्टिबायोटिक नदिनुहोस् — भेटेरिनरीले जाँचेर मात्र औषधि र दूध फाल्ने समय भन्छन्।", "expert": "देखिनेबित्तिकै भेटेरिनरीलाई देखाउनुहोस्; ज्वरो/खाना नखाए तुरुन्त।"}, {"host": "गाई/भैंसी", "name": "खुट्टा-मुख रोग (FMD)", "tags": ["mouth_foot", "animal_fever", "milk", "skin"], "signs": "मुख/जिब्रो र खुरको बीचमा फोका/घाउ, र्‍याल बग्ने, लङ्गडाउने, दूध घट्ने, ज्वरो।", "cause": "भाइरस — अत्यन्त छिटो सर्ने, मान्छे/सामानबाट पनि।", "prevent": "नियमित खोप, नयाँ जनावर छुट्टै राख्ने, गोठ सरसफाइ, बिरामी छुट्टै।", "treat": "बिरामी छुट्टै राख्नुहोस्, नरम घाँस/पानी दिनुहोस्, घाउ सफा राख्नुहोस्; आवतजावत रोक्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीको सल्लाहमा मात्र।", "expert": "शङ्का लाग्नेबित्तिकै पशु सेवा केन्द्रमा तुरुन्त खबर गर्नुहोस्।"}, {"host": "कुखुरा", "name": "रानीखेत रोग", "tags": ["breathing", "animal_diarrhea", "death"], "signs": "सास फेर्न गाह्रो/घ्यारघ्यार, हरियो झाडापखाला, घाँटी बटारिने, एक्कासि धेरै मर्ने।", "cause": "भाइरस — खोप नलगाएको बथानमा विनाशकारी।", "prevent": "तालिकाअनुसार खोप (सबैभन्दा महत्त्वपूर्ण), नयाँ कुखुरा छुट्टै, सरसफाइ, आगन्तुक रोक।", "treat": "बिरामी छुट्टै, मरेका गाड्ने/जलाउने, खोर र सामान निसङ्क्रमण गर्ने।", "medicine": "औषधि छैन; एन्टिबायोटिकले भाइरस निको हुँदैन — भेटेरिनरी सल्लाह लिनुहोस्।", "expert": "धेरै मर्न थाले तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "कुखुरा", "name": "कोक्सिडियोसिस (रगत झाडापखाला)", "tags": ["animal_diarrhea", "death", "stunted"], "signs": "रगत मिसिएको झाडापखाला, झोक्राउने, प्वाँख फुलाउने, नबढ्ने — विशेषगरी चल्ला/बढ्दो उमेरमा।", "cause": "आन्द्राको परजीवी — ओसिलो सोतरमा बढ्छ।", "prevent": "सुख्खा सोतर, सफा पानी, भीड नगर्ने, दानामा रोकथामको व्यवस्था प्राविधिक सल्लाहमा।", "treat": "सोतर फेरेर सुख्खा राख्नुहोस्, सफा पानी दिनुहोस्, बिरामी छुट्टै राख्नुहोस्।", "medicine": "एम्प्रोलियम समूहको औषधि भेटेरिनरी/प्राविधिक सल्लाह र लेबलअनुसार पानीमा।", "expert": "रगत झाडा देखिए छिटो प्राविधिकलाई देखाउनुहोस्।"}, {"host": "बाख्रा", "name": "PPR (बाख्राको महामारी)", "tags": ["animal_fever", "animal_diarrhea", "breathing", "death"], "signs": "उच्च ज्वरो, मुखमा घाउ, आँखा/नाकबाट पानी, झाडापखाला, निमोनिया, धेरै मर्ने।", "cause": "भाइरस — बाख्रा/भेडामा छिटो सर्ने।", "prevent": "नियमित PPR खोप, नयाँ बाख्रा २ हप्ता छुट्टै, बिरामी छुट्टै।", "treat": "बिरामी छुट्टै, नरम खाना/पानी, मुख सफा; बथान आवतजावत रोक्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै पशु सेवा केन्द्रमा तुरुन्त खबर गर्नुहोस्।"}, {"host": "बाख्रा", "name": "जुका/आन्तरिक परजीवी", "tags": ["stunted", "animal_diarrhea", "yellow"], "signs": "नबढ्ने, दुब्लाउने, झाडापखाला, आँखाको पर्दा सेतो (रगत कमी), पेट फुल्ने।", "cause": "पेटका जुका — चरन/ओसिलो ठाउँबाट।", "prevent": "३–४ महिनामा जुकाको औषधि तालिका, चरन घुमाउने, सफा पानी, दिसा परीक्षण।", "treat": "पौष्टिक घाँस/दाना, सफा पानी; कमजोर बाख्रा छुट्टै हेरचाह।", "medicine": "एल्बेन्डाजोल/आइभरमेक्टिन समूह तौलअनुसार भेटेरिनरी सल्लाहमा; गर्भिणीलाई सबै औषधि मिल्दैन।", "expert": "दुब्लाउँदै गए/मर्न थाले भेटेरिनरीलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "भन्टा फल तथा डाँठ गबारो", "tags": ["insect", "hole", "rot", "wilt"], "signs": "डाँठको टुप्पो ओइलाउने, फलमा प्वाल र भित्र लार्भा/कुहिने — उत्पादन घट्छ।", "cause": "पुतलीको लार्भा डाँठ/फलभित्र पसेर खान्छ।", "prevent": "फेरोमोन पासो, ओइलाएको टुप्पो र प्वाल परेको फल टिपेर नष्ट, बाली चक्र।", "treat": "प्राथमिक उपचार: ओइलाएको टुप्पो काटेर र बिग्रेको फल टिपेर गाड्नुहोस्/जलाउनुहोस्, नीम झोल छर्कनुहोस्।", "medicine": "बढी भए इमामेक्टिन/स्पिनोस्याड समूह लेबलअनुसार, पर्खने समय पालना गरेर।", "expert": "धेरै फल बिग्रे कृषि प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "काँक्रो/फर्सी डाउनी मिल्ड्यु", "tags": ["yellow", "spot", "white"], "signs": "पातमा कोण आकारका पहेँला दाग, पछाडि खैरो/बैजनी ढुसी, पात सुक्ने।", "cause": "ढुसीजस्तै जीव, ओसिलो/चिसो मौसममा छिटो।", "prevent": "दूरी, थाङ्ग्रो, बिहान जरामा पानी, रोगी पात हटाउने।", "treat": "प्राथमिक उपचार: रोगी पात हटाउनुहोस्, पात भिज्ने गरी पानी नदिनुहोस्, हावा चल्ने बनाउनुहोस्।", "medicine": "म्यान्कोजेब/मेटाल्याक्सिल-मिश्रित समूह लेबलअनुसार सुरुवातमै।", "expert": "छिटो फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "सिमी/बोडी रस्ट (सिन्दुरे रोग)", "tags": ["spot", "yellow"], "signs": "पातमुनि खैरा/राता फोका जस्ता थोप्ला, पात पहेँलो भएर झर्ने।", "cause": "ढुसी, ओस र न्यानो मौसम।", "prevent": "रोग सहने जात, दूरी, रोगी अवशेष हटाउने, बाली चक्र।", "treat": "प्राथमिक उपचार: बढी लागेको पात हटाउनुहोस्, बिहान मात्र पानी दिनुहोस्।", "medicine": "म्यान्कोजेब/हेक्साकोनाजोल समूह लेबलअनुसार प्राविधिक सल्लाहमा।", "expert": "फूल/कोसा बेलामा फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "प्याज/लसुन डढुवा र रस्ट", "tags": ["spot", "yellow", "white"], "signs": "पातमा सेता/पहेँला दाग, टुप्पो सुक्ने, गानो सानो हुने।", "cause": "ढुसी, ओसिलो चिसो मौसम।", "prevent": "स्वस्थ गानो/बीउ, दूरी, निकास, बाली चक्र।", "treat": "प्राथमिक उपचार: रोगी पात हटाउनुहोस्, पानी जम्न नदिनुहोस्।", "medicine": "म्यान्कोजेब समूह लेबलअनुसार, टाँसिने पदार्थ मिसाएर प्राविधिक सल्लाहमा।", "expert": "धेरै फैलिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "अदुवा कुहिने (राइजोम रट)", "tags": ["wilt", "yellow", "rot"], "signs": "पात पहेँलो, डाँठ ढल्ने, गानो नरम कुहिएर गन्हाउने।", "cause": "माटोको ढुसी/ब्याक्टेरिया, पानी जमेको ठाउँमा बढी।", "prevent": "स्वस्थ गानो, उठेको ड्याङ, निकास, बाली चक्र, बीउ उपचार।", "treat": "प्राथमिक उपचार: रोगी बोट गानोसहित उखेलेर हटाउनुहोस्, पानी निकास खोल्नुहोस्।", "medicine": "ट्राइकोडर्मा/जैविक उपचार प्राविधिक सल्लाहमा; कुहिसकेपछि औषधिले बचाउँदैन।", "expert": "धेरै बोटमा देखिए प्राविधिकलाई देखाउनुहोस्।"}, {"host": "साग/अन्य तरकारी", "name": "च्याउ हरियो ढुसी", "tags": ["white", "rot", "spot"], "signs": "झोलामा हरियो/कालो ढुसी, च्याउ नउम्रिने वा कुहिने।", "cause": "दूषित पराल/बीउ, सरसफाइ कमजोर।", "prevent": "राम्ररी उमालेको पराल, सफा हात/कोठा, राम्रो बीउ।", "treat": "प्राथमिक उपचार: ढुसी लागेको झोला छुट्टै फाल्नुहोस्, कोठा सफा/सुक्खा राख्नुहोस्।", "medicine": "झोलामा विषादी नहाल्नुहोस्; बीउ/परालको गुणस्तर सुधार्नुहोस्।", "expert": "बारम्बार भए च्याउ प्राविधिकसँग सल्लाह लिनुहोस्।"}, {"host": "गाई/भैंसी", "name": "भ्यागुते रोग (HS)", "tags": ["animal_fever", "breathing", "death"], "signs": "उच्च ज्वरो, घाँटी/छाती सुन्निने, सास गाह्रो, र्‍याल, एक्कासि मर्न सक्ने।", "cause": "ब्याक्टेरिया, वर्षायाम/तनावमा बढी।", "prevent": "वर्षाअघि नियमित खोप, सुख्खा गोठ, बिरामी छुट्टै।", "treat": "प्राथमिक उपचार: बिरामी छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस् — घरेलु औषधिमा नअल्झनुहोस्।", "medicine": "एन्टिबायोटिक भेटेरिनरीले जाँचेर मात्र, छिटो दिए बच्न सक्छ।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "गाई/भैंसी", "name": "चरचरे रोग (BQ)", "tags": ["animal_fever", "death", "stunted"], "signs": "ज्वरो, तिघ्रा/काँध सुन्निने, छुँदा चरचर आवाज, लङ्गडाउने, छिटो मृत्यु।", "cause": "माटोको ब्याक्टेरिया, विशेषगरी युवा पशुमा।", "prevent": "नियमित खोप, घाउ सफा राख्ने।", "treat": "प्राथमिक उपचार: जनावर नचलाउनुहोस्, छुट्टै राखेर तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "सुरुवातमै भेटेरिनरी उपचारले मात्र बच्ने सम्भावना।", "expert": "तुरुन्त खबर गर्नुहोस् — ढिलो गरे बच्दैन।"}, {"host": "गाई/भैंसी", "name": "पेट फुल्ने (अफरा/ब्लोट)", "tags": ["stunted", "breathing", "animal_fever"], "signs": "बायाँ कोख फुल्ने, बेचैनी, सास गाह्रो, खाना नखाने।", "cause": "हरियो कोसेबाली धेरै खाएर ग्यास जम्ने।", "prevent": "कोसेबाली एक तिहाइभन्दा बढी नखुवाउने, नयाँ घाँस बिस्तारै, पराल मिसाउने।", "treat": "प्राथमिक उपचार: हिँडाउनुहोस्, कोख मसाज गर्नुहोस्, भेटेरिनरीलाई तुरुन्त फोन गर्नुहोस्; आफैँ पेट छेड्नु हुँदैन।", "medicine": "ग्यास घटाउने औषधि भेटेरिनरी सल्लाहमा मात्र।", "expert": "सास गाह्रो/ढल्न थाले आपतकालीन रूपमा भेटेरिनरी बोलाउनुहोस्।"}, {"host": "गाई/भैंसी", "name": "दूध ज्वरो (मिल्क फिभर)", "tags": ["milk", "death", "stunted"], "signs": "ब्याएपछि उठ्न नसक्ने, घाँटी बटारेर बस्ने, कान चिसो, दूध घट्ने।", "cause": "रगतमा क्याल्सियम घटेर, ब्याएको १–३ दिनमा।", "prevent": "ब्याउनुअघि सन्तुलित खनिज, मोटो नबनाउने।", "treat": "प्राथमिक उपचार: जनावरलाई छातीको भरमा बसाउनुहोस्, न्यानो राख्नुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "क्याल्सियम सुई भेटेरिनरीले मात्र दिन्छन् — आफैँ नदिनुहोस्।", "expert": "उठ्न नसके तुरुन्त भेटेरिनरी।"}, {"host": "गाई/भैंसी", "name": "नाम्ले/जुका (परजीवी)", "tags": ["stunted", "animal_diarrhea", "yellow", "milk"], "signs": "दुब्लाउने, दूध घट्ने, झाडापखाला, चिउँडोमुनि सुन्निने, रगत कमी।", "cause": "चरन/पानीबाट सर्ने परजीवी।", "prevent": "तालिकामा जुकाको औषधि, सफा पानी, चरन घुमाउने, दिसा परीक्षण।", "treat": "प्राथमिक उपचार: पौष्टिक घाँस/दाना र सफा पानी दिनुहोस्, कमजोर छुट्टै हेरचाह।", "medicine": "एल्बेन्डाजोल/आइभरमेक्टिन तौलअनुसार भेटेरिनरी सल्लाहमा।", "expert": "दुब्लाउँदै गए भेटेरिनरीलाई देखाउनुहोस्।"}, {"host": "गाई/भैंसी", "name": "साल नझर्ने / ब्याउने समस्या", "tags": ["milk", "animal_fever"], "signs": "ब्याएको १२ घण्टापछि पनि साल झुन्डिने, गन्हाउने, ज्वरो आउन सक्ने।", "cause": "पोषण/सङ्क्रमण/क्याल्सियम कमी।", "prevent": "सन्तुलित खनिज, सफा ब्याउने ठाउँ।", "treat": "प्राथमिक उपचार: साल तान्नु हुँदैन, सफा राख्नुहोस्, भेटेरिनरी बोलाउनुहोस्।", "medicine": "औषधि भेटेरिनरीले जाँचेर मात्र।", "expert": "१२ घण्टा नाघे वा ज्वरो आए तुरुन्त भेटेरिनरी।"}, {"host": "गाई/भैंसी", "name": "ब्रुसेलोसिस (तुहिने रोग)", "tags": ["death", "milk"], "signs": "गर्भ तुहिने, साल अड्किने, दूध घट्ने; मान्छेलाई पनि सर्न सक्छ।", "cause": "ब्याक्टेरिया, तुहिएको भ्रूण/सालबाट सर्ने।", "prevent": "खोप कार्यक्रम, नयाँ जनावर परीक्षण, तुहिएको सामग्री सुरक्षित विसर्जन।", "treat": "प्राथमिक उपचार: जनावर छुट्टै, तुहिएको भ्रूण/साल हातले नछुने, पञ्जा लगाएर गाड्ने, पशु सेवा केन्द्रमा खबर।", "medicine": "आफैँ औषधि नदिनुहोस्; परीक्षण भेटेरिनरीबाट।", "expert": "तुहिएमा तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}, {"host": "सुँगुर", "name": "स्वाइन फिभर (CSF)", "tags": ["animal_fever", "death", "animal_diarrhea"], "signs": "उच्च ज्वरो, खाना नखाने, छालामा राता दाग, झाडापखाला, धेरै मर्ने।", "cause": "भाइरस — खोप नलगाएको बथानमा छिटो सर्ने।", "prevent": "नियमित खोप, नयाँ सुँगुर छुट्टै राख्ने, खोर सरसफाइ।", "treat": "प्राथमिक उपचार: बिरामी छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त खबर गर्नुहोस्।"}, {"host": "सुँगुर", "name": "पाठाको झाडापखाला", "tags": ["animal_diarrhea", "death", "stunted"], "signs": "पाठामा पानी जस्तो झाडा, दुब्लाउने, पानी कमी भए मर्न सक्ने।", "cause": "ब्याक्टेरिया/भाइरस र फोहोर खोर, चिसो।", "prevent": "सफा सुख्खा खोर, आमाको खोप/पोषण, सफा पानी।", "treat": "प्राथमिक उपचार: न्यानो सुख्खा ठाउँ, जीवनजल/इलेक्ट्रोलाइट पानी, आमासँगै राख्ने।", "medicine": "औषधि भेटेरिनरी सल्लाहमा मात्र, आफैँ एन्टिबायोटिक नदिनुहोस्।", "expert": "रगत झाडा वा धेरै पाठा बिरामी भए तुरुन्त भेटेरिनरी।"}, {"host": "घोडा", "name": "कोलिक (पेट दुख्ने)", "tags": ["animal_fever", "death"], "signs": "भुइँमा लडिबुडी गर्ने, पेटतिर हेर्ने, पसिना, खाना नखाने — आपतकालीन हुन सक्छ।", "cause": "खाना/पानी परिवर्तन, जुका, पेटमा ग्यास वा बन्द।", "prevent": "नियमित खाना-पानी, जुकाको औषधि तालिका, दाँत जाँच।", "treat": "प्राथमिक उपचार: खाना रोक्नुहोस्, बिस्तारै हिँडाउनुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्; आफैँ औषधि नदिनुहोस्।", "medicine": "दुखाइ/उपचार भेटेरिनरीले जाँचेर मात्र।", "expert": "लडिबुडी गरे तुरुन्त भेटेरिनरी — ढिलो गरे ज्यान जान सक्छ।"}, {"host": "घोडा", "name": "टिटानस", "tags": ["death", "animal_fever"], "signs": "मांसपेशी कडा हुने, जबडा बन्द हुने, कान ठाडो, घाउपछि देखिने।", "cause": "घाउबाट पस्ने ब्याक्टेरियाको विष।", "prevent": "नियमित टिटानस खोप, घाउ तुरुन्त सफा गर्ने।", "treat": "प्राथमिक उपचार: घाउ सफा राख्नुहोस्, शान्त अँध्यारो ठाउँमा राखेर तुरुन्त भेटेरिनरी बोलाउनुहोस्।", "medicine": "एन्टिटक्सिन/औषधि भेटेरिनरीबाट मात्र।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त भेटेरिनरी।"},
+{"host": "कुकुर", "name": "कुकुरको छाला लुतो (म्यान्ज)", "tags": ["skin", "spot", "stunted"], "signs": "रौं झर्ने, छाला रातो/खस्रो/बाक्लो हुने, धेरै चिलाउने, दुब्लाउँदै जाने।", "cause": "छालामा बस्ने साना किरा (माइट); फोहोर ठाउँ र कमजोर अवस्थामा छिटो बढ्छ, अरू कुकुरमा पनि सर्न सक्छ।", "prevent": "सफा सुक्खा बस्ने ठाउँ, नियमित कोर्ने/नुहाउने, राम्रो खाना, बिरामी कुकुर छुट्टै राख्ने।", "treat": "प्राथमिक उपचार: सफा मनतातो पानीले बिस्तारै नुहाएर राम्ररी सुकाउनुहोस्, घाउ कोट्याउन नदिनुहोस्, छुट्टै सफा ठाउँमा राखेर खाना-पानी दिनुहोस्। मट्टितेल/डिजेल/मान्छेको औषधि नलगाउनुहोस्।", "medicine": "भेटेरिनरीले जाँचेर तौलअनुसार किरा मार्ने औषधि दिन्छन् — आफैँ मात्रा नदिनुहोस्, केही औषधि कुकुरलाई विष हुन सक्छ।", "expert": "छाला धेरै बिग्रे, घाउ/ज्वरो भए वा खाना नखाए भेटेरिनरीलाई देखाउनुहोस्।"},
+{"host": "कुकुर", "name": "कुकुरमा किर्ना/उपियाँ", "tags": ["insect", "skin", "stunted"], "signs": "छालामा टाँसिएका किर्ना, चिलाउने, रौं झर्ने, धेरै भए दुब्लाउने/रगत कमी।", "cause": "झाडी/घाँस र अरू जनावरबाट सर्ने किर्ना-उपियाँ।", "prevent": "नियमित छाला जाँच्ने, सफा बस्ने ठाउँ, भेटेरिनरी सल्लाहमा किर्ना रोक्ने औषधि।", "treat": "प्राथमिक उपचार: चिम्टाले किर्ना छालानजिकबाट बिस्तारै तानेर निकाल्नुहोस्, ठाउँ सफा गर्नुहोस्, हात धुनुहोस्। किर्ना थिचेर नमार्नुहोस्।", "medicine": "किर्ना रोक्ने औषधि कुकुरको तौलअनुसार भेटेरिनरी सल्लाहमा मात्र।", "expert": "धेरै किर्ना, ज्वरो वा झोक्राए भेटेरिनरीलाई देखाउनुहोस्।"},
+{"host": "कुकुर", "name": "रेबिज — आपतकालीन चेतावनी", "tags": ["animal_fever", "death", "breathing"], "signs": "बानी एक्कासि फेरिने, बिना कारण टोक्न खोज्ने, र्‍याल बग्ने, पानी देखेर डराउने, आवाज फेरिने।", "cause": "रेबिज भाइरस — टोकाइबाट मान्छे र जनावरमा सर्ने, लागेपछि निको हुँदैन।", "prevent": "कुकुरलाई नियमित रेबिज खोप, अपरिचित जनावरबाट टाढा राख्ने।", "treat": "प्राथमिक उपचार: नछुनुहोस्, मान्छे/जनावर टाढा राख्नुहोस्, तुरुन्त पालिका/पशु सेवा केन्द्रमा खबर गर्नुहोस्। कसैलाई टोकेको भए घाउ साबुनपानीले १५ मिनेट धोएर तुरुन्त अस्पताल जानुहोस्।", "medicine": "रेबिजको औषधि छैन — खोप नै एक मात्र बचाउ हो।", "expert": "शङ्का लाग्नेबित्तिकै तुरुन्त खबर गर्नुहोस्, आफैँ समात्न नजानुहोस्।"},
+{"host": "गाई/भैंसी", "name": "लम्पी छाला रोग (LSD)", "tags": ["skin", "spot", "animal_fever", "milk"], "signs": "शरीरभरि गोलो गाँठा/फोका, ज्वरो, खाना नखाने, दूध घट्ने, खुट्टा सुन्निने।", "cause": "भाइरस — झिँगा/किर्ना/लामखुट्टेले सार्ने।", "prevent": "खोप कार्यक्रम, किरा नियन्त्रण, बिरामी छुट्टै, गोठ सरसफाइ।", "treat": "प्राथमिक उपचार: बिरामी छुट्टै राख्नुहोस्, सफा पानी र नरम घाँस दिनुहोस्, गाँठा नफुटाउनुहोस्, तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।", "medicine": "भाइरसको औषधि छैन; सहयोगी उपचार भेटेरिनरीले जाँचेर मात्र।", "expert": "गाँठा देखिनेबित्तिकै पशु सेवा केन्द्रमा खबर गर्नुहोस्।"}];
+const DISEASE_HOSTS=["धान", "मकै", "गोलभेँडा", "आलु", "काउली/बन्दा", "खुर्सानी", "साग/अन्य तरकारी", "फलफूल", "गाई/भैंसी", "कुखुरा", "बाख्रा", "सुँगुर", "घोडा", "कुकुर"];
 const DISEASE_PHOTOS={"मकैको फौजी कीरा (फाल आर्मीवर्म)": "disease-fall-armyworm", "मकैको पात झुल्सा (लिफ ब्लाइट)": "disease-maize-blight", "गोलभेँडाको डढुवा (लेट ब्लाइट)": "disease-late-blight", "आलुको डढुवा (लेट ब्लाइट)": "disease-late-blight", "गोलभेँडा ब्याक्टेरियल ओइलाउने": "disease-bacterial-wilt", "आलुको दाद (कमन स्क्याब)": "disease-potato-scab", "हीरा कीरा (डायमन्ड ब्याक मोथ)": "disease-diamondback", "लाही र सेतो झिँगा": "disease-aphids", "फल कुहाउने झिँगा (फ्रुट फ्लाई)": "disease-fruit-fly", "थुनेलो (म्यास्टाइटिस)": "disease-mastitis", "खुट्टा-मुख रोग (FMD)": "disease-fmd", "नाम्ले/जुका (परजीवी)": "disease-liver-fluke", "भन्टा फल तथा डाँठ गबारो": "disease-eggplant-borer", "काँक्रो/फर्सी डाउनी मिल्ड्यु": "disease-downy-mildew"};
-function diseaseCard(d,score){
+function diseaseCard(d,score,scoreLabel){
  const ph=DISEASE_PHOTOS[d.name];
- return `<div class="dcard">${ph?`<img class="main" src="/assets/item-${ph}.jpg" alt="${esc(d.name)} फोटो" loading="lazy">`:""}<h3>${esc(d.name)}${score!=null?
-  ` <span class="badge">${neNum(score)}% लक्षण मिल्यो</span>`:""}</h3>
+ return `<div class="dcard">${ph?`<img class="main" src="/assets/item-${ph}.jpg" alt="${esc(d.name)} फोटो" loading="lazy">`:""}<h3>${esc(d.name)} <span class="badge">${esc(d.host)}</span>${score!=null?
+  ` <span class="badge">${neNum(score)}% ${esc(scoreLabel||"रङ मिलान")}</span>`:""}</h3>
  <p><strong>लक्षण/समस्या:</strong> ${esc(d.signs)}</p>
  <p><strong>कारण:</strong> ${esc(d.cause)}</p>
  <p><strong>रोकथाम:</strong> ${esc(d.prevent)}</p>
@@ -100341,54 +100648,100 @@ function openDiseaseGuide(){
  $("dgHosts").addEventListener("click",e=>{const b=e.target.closest(".chip");
   if(!b)return;document.querySelectorAll("#dgHosts .chip")
    .forEach(c=>c.classList.remove("on"));b.classList.add("on");render(b.dataset.h);});}
+// फोटोको रङबाट अनुमान: लक्षण छान्न नपर्ने गरी, फोटो हाल्नेबित्तिकै
+// सम्भावित रोग + प्राथमिक उपचार। यो AI निदान होइन — रङको मिलान मात्र,
+// त्यसैले प्रतिशत "रङ मिलान" भनेर देखाइन्छ, पक्का होइन।
+const PLANT_HOSTS=["धान","मकै","गोलभेँडा","आलु","काउली/बन्दा","खुर्सानी","साग/अन्य तरकारी","फलफूल"];
+function analyzeDiseasePhoto(img){
+ const c=document.createElement("canvas");c.width=96;c.height=96;
+ const ctx=c.getContext("2d");ctx.drawImage(img,0,0,96,96);
+ let data;try{data=ctx.getImageData(0,0,96,96).data;}catch(e){return null;}
+ const n={green:0,yellow:0,white:0,brown:0,red:0,orange:0,dark:0,grey:0};
+ let total=0;
+ for(let i=0;i<data.length;i+=16){
+  const r=data[i],g=data[i+1],b=data[i+2];total++;
+  const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
+  const sat=mx?((mx-mn)/mx):0;
+  if(mx<55)n.dark++;
+  else if(g>r+18&&g>b+10&&g>60)n.green++;
+  else if(r>140&&g>110&&b<115&&r>=g-25)n.yellow++;
+  else if(r>150&&g>55&&g<155&&b<85)n.orange++;
+  else if(r>125&&r>g+35&&r>b+35)n.red++;
+  else if(r>185&&g>185&&b>175&&sat<0.2)n.white++;
+  else if(r>65&&r<200&&g>30&&g<r-12&&b<g+10)n.brown++;
+  else if(sat<0.16&&mx>=70&&mx<=200)n.grey++;
+ }
+ const f={};for(const k in n)f[k]=total?n[k]/total:0;
+ const clamp=v=>Math.max(0,Math.min(1,v));
+ const plant=f.green>=0.16||(f.green+f.yellow>=0.3&&f.green>=0.07);
+ const signals={
+  yellow:clamp(f.yellow*3.2),
+  spot:clamp((f.brown+f.dark+f.orange)*2.4),
+  white:clamp(f.white*3.2),
+  rot:clamp((f.brown+f.dark)*1.9),
+  hole:clamp(f.dark*3.2),
+  wilt:clamp(f.yellow*1.6+f.brown*0.8),
+  skin:clamp(f.red*3.4+f.brown*0.5),
+  mouth_foot:clamp(f.red*2.2),
+  insect:clamp(f.dark*0.8),curl:0,stunted:0,
+  animal_fever:0,animal_diarrhea:0,milk:0,breathing:0,death:0};
+ const colors=[];
+ if(f.green>0.08)colors.push("हरियो "+neNum(Math.round(f.green*100))+"%");
+ if(f.yellow>0.04)colors.push("पहेँलो "+neNum(Math.round(f.yellow*100))+"%");
+ if(f.brown+f.dark>0.06)colors.push("खैरा/काला दाग "+neNum(Math.round((f.brown+f.dark)*100))+"%");
+ if(f.white>0.04)colors.push("सेतो "+neNum(Math.round(f.white*100))+"%");
+ if(f.red>0.03)colors.push("रातो छाला/घाउ "+neNum(Math.round(f.red*100))+"%");
+ if(f.orange>0.03)colors.push("रातो-खैरो (सिन्दुरे) "+neNum(Math.round(f.orange*100))+"%");
+ const pool=DISEASES.filter(d=>plant?PLANT_HOSTS.includes(d.host)
+  :!PLANT_HOSTS.includes(d.host));
+ const ranked=pool.map(d=>{
+   const sum=d.tags.reduce((a,t)=>a+(signals[t]||0),0);
+   const score=sum/Math.sqrt(Math.max(1,d.tags.length));
+   return {d,pct:Math.min(92,Math.round(score*58))};})
+  .filter(x=>x.pct>=8).sort((a,b)=>b.pct-a.pct).slice(0,4);
+ return {plant,colors,ranked};}
 function openDisease(){
- openPage("फोटोबाट रोग — लक्षण जाँच",`
- <div class="notice"><strong>इमानदार जानकारी:</strong> यो फोटो हेरेर रोग पक्का
- भन्ने AI सेवा होइन। फोटो राखेर तलका सजिला प्रश्नको उत्तर छान्नुहोस् — लक्षण
- मिलेका <strong>सम्भावित रोगहरू</strong> क्रममा देखिन्छन्। पक्का उपचारका लागि
- कृषि प्राविधिक/भेटेरिनरीलाई फोटो देखाउनुहोस्।</div>
- <label>१) रोग लागेको ठाउँको फोटो</label>
+ openPage("फोटोबाट रोग — फोटो हाल्नुहोस्, रोग र उपचार आफैँ देखिन्छ",`
+ <div class="notice">फोटो खिच्नुहोस् वा अपलोड गर्नुहोस् — रोग र
+ प्राथमिक उपचार आफैँ देखिन्छ। यो रङको अनुमान हो, पक्का AI निदान
+ होइन; पक्का गर्न प्राविधिक/भेटेरिनरीलाई फोटो देखाउनुहोस्।</div>
+ <label>रोग लागेको ठाउँको फोटो</label>
  <div class="row"><button class="btn" id="dCamBtn">📷 फोटो खिच्नुहोस्</button>
  <button class="btn blue" id="dUpBtn">📁 अपलोड गर्नुहोस्</button></div>
  <input id="dPhoto" type="file" accept="image/*" capture="environment" hidden>
  <input id="dUpload" type="file" accept="image/*" hidden>
  <div id="dPreview"></div>
- <label>२) कुन बाली/जनावर हो?</label>
- <div class="chips" id="dHosts">${DISEASE_HOSTS.map((h,i)=>
-  `<button class="chip${i===0?" on":""}" data-h="${esc(h)}">${esc(h)}</button>`).join("")}</div>
- <label>३) के-के देखिएको छ? (मिल्ने सबै थिच्नुहोस्)</label>
- <div id="dSyms">${DISEASE_SYMPTOMS.map(([v,label])=>
-  `<label class="check"><input type="checkbox" value="${v}"> ${esc(label)}</label>`).join("")}</div>
- <div class="row"><button class="btn" id="dGo">सम्भावित रोग हेर्नुहोस्</button></div>
- <div id="dOut"></div>`);
- let host=DISEASE_HOSTS[0];
- $("dHosts").addEventListener("click",e=>{const b=e.target.closest(".chip");
-  if(!b)return;document.querySelectorAll("#dHosts .chip")
-   .forEach(c=>c.classList.remove("on"));b.classList.add("on");host=b.dataset.h;});
+ <div id="dOut"></div>
+`);
  $("dCamBtn").onclick=()=>$("dPhoto").click();
  $("dUpBtn").onclick=()=>$("dUpload").click();
  const onDiseasePhoto=async(input)=>{const f=input.files[0];if(!f)return;
   const b64=await photoBase64(f,800);
-  if(b64)$("dPreview").innerHTML=
-   `<img class="main" src="data:image/jpeg;base64,${b64}" alt="रोग लागेको फोटो">
-    <p class="muted">फोटो यही फोनमा मात्र रहन्छ, कतै पठाइँदैन। प्राविधिकलाई देखाउन यही फोटो राख्नुहोस्।</p>`;};
+  if(!b64){toast("फोटो खुल्न सकेन, अर्को फोटो राख्नुहोस्।");return;}
+  $("dPreview").innerHTML=
+   `<img class="main" id="dImg" src="data:image/jpeg;base64,${b64}" alt="रोग लागेको फोटो">
+    <p class="muted">फोटो यही फोनमा मात्र रहन्छ, कतै पठाइँदैन। प्राविधिकलाई देखाउन यही फोटो राख्नुहोस्।</p>`;
+  $("dOut").innerHTML='<p class="muted">फोटो हेर्दै… रोग र उपचार ल्याउँदै छ।</p>';
+  const img=$("dImg");
+  const show=()=>{const a=analyzeDiseasePhoto(img);
+   if(!a||!a.ranked.length){
+    $("dOut").innerHTML=`<div class="notice">फोटोबाट रोग अनुमान गर्न
+     सकिएन। रोग लागेको ठाउँ नजिकबाट, उज्यालोमा फोटो खिचेर फेरि
+     राख्नुहोस् — वा फोटोसहित कृषि प्राविधिक/भेटेरिनरीलाई
+     देखाउनुहोस्।</div>`;return;}
+   $("dOut").innerHTML=
+    `<h3>फोटोबाट सम्भावित रोगहरू — नाम, फोटो र प्राथमिक उपचार</h3>
+     <div class="notice">फोटोमा देखिएको रङ: ${a.colors.map(esc).join(" · ")||"स्पष्ट रङ छैन"}<br>
+     अनुमान: <strong>${a.plant?"बाली/तरकारी":"जनावर"}</strong>को रोग जस्तो देखिन्छ।
+     तलका रोगमध्ये मिल्दोमा प्राथमिक उपचार सुरु गर्नुहोस्, पक्का गर्न
+     प्राविधिक/भेटेरिनरीलाई फोटो देखाउनुहोस्।</div>`+
+    a.ranked.map(x=>diseaseCard(x.d,x.pct,"रङ मिलान")).join("")+
+    `<div class="row"><button class="btn secondary" onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
+   $("dOut").scrollIntoView({behavior:"smooth"});};
+  if(img.complete&&img.naturalWidth)show();else img.onload=show;};
  $("dPhoto").onchange=()=>onDiseasePhoto($("dPhoto"));
  $("dUpload").onchange=()=>onDiseasePhoto($("dUpload"));
- const runDisease=()=>{
-  const picked=[...document.querySelectorAll("#dSyms input:checked")].map(i=>i.value);
-  if(!picked.length){toast("कम्तीमा एउटा लक्षण छान्नुहोस्।");return;}
-  const ranked=DISEASES.filter(d=>d.host===host).map(d=>{
-   const hit=d.tags.filter(t=>picked.includes(t)).length;
-   return {d,score:hit?Math.round(100*hit/Math.max(d.tags.length,picked.length)):0};})
-   .filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3);
-  $("dOut").innerHTML=ranked.length?
-   `<h3>फोटो र लक्षणबाट सम्भावित रोगहरू (${esc(host)}) — नाम, फोटो र प्राथमिक उपचार</h3>`+
-   ranked.map(x=>diseaseCard(x.d,x.score)).join("")+
-   `<div class="row"><button class="btn secondary" onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`
-   :`<div class="notice">छानेका लक्षणसँग मिल्ने रोग भेटिएन। लक्षण फेरि जाँच्नुहोस्,
-     वा फोटोसहित कृषि प्राविधिक/भेटेरिनरीलाई देखाउनुहोस्।</div>`;};
- $("dGo").onclick=runDisease;
- $("dSyms").addEventListener("change",()=>{if(document.querySelectorAll("#dSyms input:checked").length)runDisease();});}
+}
 function openVideos(){
  const vids=[["तरकारी खेती","तरकारी खेती प्रविधि नेपाल"],
   ["गाईभैंसी पालन","गाई भैंसी पालन नेपाल"],["कुखुरा पालन","कुखुरा पालन नेपाल"],
@@ -100735,7 +101088,7 @@ const EXTRA=[
  ["🧑‍🌾","विशेषज्ञलाई सोध्नुहोस्",openExpert],
  ["⚠️","मौसम सचेतना",openWeatherAlert]];
 $("extraGrid").innerHTML=EXTRA.map(([ic,label],i)=>
- `<button onclick="EXTRA[${i}][2]()"><span class="ic">${ic}</span>${esc(label)}</button>`).join("");
+ `<button onclick="EXTRA[${i}][2]()">${tilePhoto(label)}<span class="ic">${ic}</span>${esc(label)}</button>`).join("");
 
 // ---- more info pages (guidance only; official links where relevant) ----
 const OFFICIAL=`<p class="muted">आधिकारिक जानकारी: <a href="https://moald.gov.np/" target="_blank" rel="noopener">कृषि तथा पशुपन्छी विकास मन्त्रालय</a> ·
@@ -100767,11 +101120,7 @@ const INFO=[
 ["🐔","कुखुरा हेरचाह",`<h3>खानपान</h3><ul><li>उमेरअनुसार दाना: चल्लालाई स्टार्टर, बढ्दोलाई ग्रोअर, फुल पार्नेलाई लेयर दाना; सफा पानी सधैँ।</li><li>लोकल कुखुरालाई चरनसँगै दाना/अन्न थप्नुहोस्; क्याल्सियमका लागि सिपी/चुनढुङ्गा राखिदिनुहोस्।</li><li>कुहिएको दाना नदिनुहोस्; दाना सुख्खा ठाउँमा राख्नुहोस्।</li></ul><h3>खोर र हेरचाह</h3><ul><li>खोर सुख्खा, हावा चल्ने, सोतर सुख्खा; भीड नगर्नुहोस्, बत्ती र ताप चल्लाअनुसार मिलाउनुहोस्।</li><li>नयाँ कुखुरा २ हप्ता छुट्टै राख्नुहोस्; मरेका कुखुरा गाड्ने/जलाउने गर्नुहोस्, खोर सफा गर्नुहोस्।</li></ul><h3>फुल/उत्पादन</h3><ul><li>फुल पार्ने कुखुरालाई १४–१६ घण्टा उज्यालो, शान्त गुँड र नियमित दाना चाहिन्छ।</li><li>फुल दैनिक टिप्नुहोस्, सफा र चिसो ठाउँमा राख्नुहोस्; फुटेको फुल हटाउनुहोस्।</li><li>चल्रा कोरल्ने भए सफा गुँड र शान्त ठाउँ दिनुहोस्, पानी नजिकै राख्नुहोस्।</li></ul><h3>तालिम/बानी</h3><ul><li>दाना दिने निश्चित समय र आवाज बनाउँदा कुखुरा बोलाउँदा आउँछन्; समात्दा बिस्तारै, पखेटा नतान्नुहोस्।</li></ul><h3>लाग्ने रोगहरू</h3><ul><li>रानीखेत: सास गाह्रो, हरियो झाडा, घाँटी बटारिने, धेरै मर्ने — तालिकाअनुसार खोप सबैभन्दा महत्त्वपूर्ण।</li><li>गम्बोरो: चल्ला झोक्राउने, सेतो झाडा। कक्सिडियोसिस: रगत झाडापखाला।</li><li>बर्ड फ्लु शङ्का: एक्कासि धेरै मर्ने — छुनु हुँदैन, तुरुन्त खबर गर्नुहोस्।</li><li>जुम्रा/किर्ना: प्वाँख झर्ने, दुब्लाउने।</li></ul><h3>प्राथमिक उपचार</h3><ul><li>बिरामी छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, सोतर फेरेर सुख्खा राख्नुहोस्।</li><li>रगत झाडा देखिए छिटो प्राविधिकलाई देखाउनुहोस्; आफैँ एन्टिबायोटिक नदिनुहोस्।</li><li>घाउ भए सफा गरेर छुट्टै राख्नुहोस्, अरूले ठुङ्न नदिनुहोस्।</li></ul><h3>कहिले भेटेरिनरी बोलाउने</h3><ul><li>एकैपटक धेरै मर्न थाले, सास गाह्रो/घाँटी बटारिए, वा बर्ड फ्लु शङ्का लागे तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस् — मासु/फुल नबेच्नुहोस्।</li></ul><p class="muted">⚠️ यो सामान्य जानकारी मात्र हो, पशु चिकित्सकको उपचारको विकल्प होइन। औषधिको मात्रा आफैँ नतोक्नुहोस् — तौल र रोगअनुसार भेटेरिनरीले मात्र तोक्छन्।</p>${OFFICIAL}`],
 ["🐷","सुँगुर हेरचाह",`<h3>खानपान</h3><ul><li>उमेरअनुसार दाना दिनुहोस्; भान्साको फोहोर/कुहिएको खाना नदिनुहोस्, सफा पानी सधैँ।</li><li>बढ्दो सुँगुरलाई प्रोटिन भएको दाना चाहिन्छ; एक्कासि खाना नबदल्नुहोस्।</li><li>हड्डी/मासुको फोहोर काँचो नखुवाउनुहोस् — रोग सर्न सक्छ।</li></ul><h3>खोर र हेरचाह</h3><ul><li>खोर सुख्खा, सफा, हावा चल्ने; गर्मीमा पानी छर्केर चिसो राख्नुहोस्, हिलो/पानी खेल्ने ठाउँ दिनुहोस्।</li><li>पाठा जन्मने बेला सफा, न्यानो र छुट्टै ठाउँ; आमाले कुल्चन नदिन निगरानी गर्नुहोस्।</li></ul><h3>प्रजनन</h3><ul><li>बाली खोज्दा बेचैन हुने, कान ठाडो हुने गर्छ; गर्भावस्था करिब ३ महिना ३ हप्ता ३ दिन (११४ दिन)।</li><li>पाठालाई पहिलो १–२ घण्टाभित्र बिगौती खुवाउनुहोस्; कमजोर पाठालाई न्यानो राख्नुहोस्।</li></ul><h3>तालिम/बानी</h3><ul><li>बोलाएर आउने र निश्चित ठाउँमा दिसा गर्ने बानी सानैदेखि बसाल्नुहोस्; समात्दा तर्साउने नगर्नुहोस्।</li></ul><h3>लाग्ने रोगहरू</h3><ul><li>सुँगुर ज्वरो (स्वाइन फिभर): उच्च ज्वरो, नखाने, छालामा रातो दाग, धेरै मर्ने — खोप नै रोकथाम।</li><li>खुट्टा-मुख रोग (FMD), झाडापखाला (पाठामा घातक), निमोनिया, जुका।</li><li>अफ्रिकन स्वाइन फिभर शङ्का: एक्कासि धेरै मर्ने — तुरुन्त खबर गर्नुहोस्।</li></ul><h3>प्राथमिक उपचार</h3><ul><li>बिरामी छुट्टै, सुख्खा र न्यानो ठाउँमा राख्नुहोस्; सफा पानी थोरै-थोरै खुवाउनुहोस्।</li><li>झाडापखालामा जीवनजल जस्तो झोल दिनुहोस्, खोर सफा गर्नुहोस्।</li><li>घाउ सफा पानीले धोएर छोप्नुहोस्।</li></ul><h3>कहिले भेटेरिनरी बोलाउने</h3><ul><li>धेरै सुँगुर एकैपटक बिरामी/मर्ने, ज्वरोसँगै नखाने, ब्याउन गाह्रो भए तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।</li></ul><p class="muted">⚠️ यो सामान्य जानकारी मात्र हो, पशु चिकित्सकको उपचारको विकल्प होइन। औषधिको मात्रा आफैँ नतोक्नुहोस् — तौल र रोगअनुसार भेटेरिनरीले मात्र तोक्छन्।</p>${OFFICIAL}`],
 ["🐴","घोडा हेरचाह",`<h3>खानपान</h3><ul><li>घाँस/पराल मुख्य खाना; काम गर्ने घोडालाई दाना (जौ, मकै, चोकर) कामअनुसार थप्नुहोस्।</li><li>सफा पानी दिनमा धेरै पटक; कामपछि एक्कासि धेरै पानी/दाना नदिनुहोस्, पहिले चिसो हुन दिनुहोस्।</li><li>दाना एक्कासि बदल्दा पेट दुख्छ (कोलिक) — बिस्तारै बदल्नुहोस्।</li></ul><h3>तबेला र हेरचाह</h3><ul><li>तबेला सुख्खा, हावा चल्ने र सफा; सोतर सुख्खा राख्नुहोस्, लिदी दैनिक हटाउनुहोस्।</li><li>खुर नियमित सफा गर्नुहोस्, नाल (horseshoe) मिलेको छ कि हेर्नुहोस्; शरीर ब्रसले सफा गर्नुहोस्।</li><li>काठी/जीनले घाउ बनाएको छ कि हेर्नुहोस्; भारी तौलअनुसार मात्र बोकाउनुहोस्, बिचमा आराम दिनुहोस्।</li></ul><h3>प्रजनन</h3><ul><li>गर्भावस्था करिब ११ महिना; ब्याउने बेला शान्त सफा ठाउँ र निगरानी चाहिन्छ।</li><li>बछेडालाई पहिलो १–२ घण्टाभित्र बिगौती खुवाउनुहोस्; उठेर हिँड्न सकेन भने भेटेरिनरी बोलाउनुहोस्।</li></ul><h3>तालिम</h3><ul><li>सानैदेखि डोरीमा हिँडाउने, खुट्टा उठाउन दिने, आवाजले रोक्ने/हिँड्ने सिकाउनुहोस् — बिस्तारै, कुटेर होइन।</li><li>काठी र भारी बिस्तारै बढाउँदै बानी बसाल्नुहोस्; डराएको बेला शान्त आवाजले सम्झाउनुहोस्।</li><li>घोडाको पछाडि सिधा नउभिनुहोस् — लात हान्न सक्छ; छेउबाट बोलाएर जानुहोस्।</li></ul><h3>लाग्ने रोगहरू</h3><ul><li>कोलिक (पेट दुख्ने): भुइँमा लड्ने/गुड्ने, पेट हेर्ने, पसिना — आपतकालीन अवस्था।</li><li>खुट्टा दुख्ने/लङ्गडाउने, खुर कुहिने, ढाड/काठीको घाउ।</li><li>धनुष्टङ्कार (टिटानस): घाउबाट सर्ने, शरीर कडा हुने — खोप लगाउनुहोस्।</li><li>जुका, खोकी/नाकबाट पानी (इन्फ्लुएन्जा जस्तो), छालाका रोग।</li></ul><h3>प्राथमिक उपचार</h3><ul><li>कोलिक शङ्का: खाना रोक्नुहोस्, बिस्तारै हिँडाउनुहोस्, लडेर गुड्न नदिनुहोस् — तुरुन्त भेटेरिनरी बोलाउनुहोस्।</li><li>घाउ सफा पानीले धोएर सफा कपडाले छोप्नुहोस्; रगत बगे थिचेर राख्नुहोस्।</li><li>लङ्गडाए काम रोक्नुहोस्, खुरमा ढुङ्गा/काँडा छ कि हेर्नुहोस्, चिसो पानीले सेक्नुहोस्।</li></ul><h3>कहिले भेटेरिनरी बोलाउने</h3><ul><li>पेट दुखेर गुड्ने, उठ्न नसक्ने, सास गाह्रो, धेरै रगत बग्ने, ब्याउन गाह्रो भए तुरुन्त।</li></ul><p class="muted">⚠️ यो सामान्य जानकारी मात्र हो, पशु चिकित्सकको उपचारको विकल्प होइन। औषधिको मात्रा आफैँ नतोक्नुहोस् — तौल र रोगअनुसार भेटेरिनरीले मात्र तोक्छन्।</p>${OFFICIAL}`],
-["🩺","सरकारी भेटेरिनरी",`<p>जनावर बिरामी भए:</p><ul>
-<li>पालिकाको पशु सेवा शाखा वा जिल्लाको भेटेरिनरी अस्पताल तथा पशु सेवा विज्ञ केन्द्रमा सम्पर्क गर्नुहोस्।</li>
-<li>लक्षण, उमेर, खोपको विवरण टिपेर जानुहोस्।</li>
-<li>महामारी शङ्का (एकैपटक धेरै जनावर बिरामी/मर्ने) भए तुरुन्त खबर गर्नुहोस्, मासु नबेच्नुहोस्।</li></ul>
-<p class="muted">यहाँ नम्बर राखिएको छैन किनकि ठाउँअनुसार फरक हुन्छ — पालिका कार्यालयबाट सही नम्बर लिनुहोस्।</p>${OFFICIAL}`],
+["🩺","सरकारी भेटेरिनरी","__VET__"],
 ["🌱","मल–बीउ",`<ul>
 <li>बीउ: प्रमाणित/उन्नत बीउ, उम्रने क्षमता जाँचेर किन्नुहोस्; रसिद राख्नुहोस्।</li>
 <li>मल: माटो परीक्षणअनुसार; गोबर/कम्पोष्टसँग रासायनिक मल मिसाउँदा राम्रो।</li>
@@ -100837,7 +101186,7 @@ const INFO_PHOTOS={"रोग उपचार": "/assets/item-disease-late-bligh
 function infoPhoto(label){const p=INFO_PHOTOS[label];return p?`<img class="main" src="${p}" alt="${esc(label)} फोटो" loading="lazy">`:"";}
 const INFO_EXTRA={"औषधि प्रयोग": "<h3>छर्कनुअघि तयारी</h3><ul><li>रोग/कीरा पक्का चिन्नुहोस् — नचिनी औषधि छर्कंदा खर्च मात्र हुन्छ, रोग निको हुँदैन।</li><li>लेबलमा बालीको नाम, मात्रा, पानीको मात्रा र पर्खने समय (PHI) पढ्नुहोस्; म्याद सकिएको औषधि नप्रयोग गर्नुहोस्।</li><li>स्प्रेयर सफा पानीले जाँच्नुहोस्, नोजल बन्द छ कि हेर्नुहोस्।</li></ul><h3>सुरक्षित तरिका</h3><ul><li>पञ्जा, मास्क, चस्मा र लामो लुगा लगाउनुहोस्; हावा चलिरहेको बेला र हावाको उल्टो दिशामा नछर्कनुहोस्।</li><li>बिहान वा साँझ छर्कनुहोस्; फूल फुलेको बेला मौरी जोगाउन दिउँसो नछर्कनुहोस्।</li><li>छर्कंदा खाने/पिउने/चुरोट नगर्नुहोस्; सकिएपछि साबुनपानीले हात-मुख धुनुहोस्, लुगा फेर्नुहोस्।</li></ul><h3>पछि के गर्ने</h3><ul><li>छर्केको मिति, औषधि र मात्रा टिपेर राख्नुहोस् — अर्को पटक समूह फेरेर प्रयोग गर्नुहोस्, प्रतिरोध घट्छ।</li><li>पर्खने समय (PHI) नपुगी तरकारी/फल नटिप्नुहोस्, नबेच्नुहोस्।</li><li>खाली बट्टा जलाउने/गाड्ने ठाउँमा राख्नुहोस्, खोला-कुवामा नफाल्नुहोस्; औषधि बच्चा र खानाबाट टाढा, लेबलसहित राख्नुहोस्।</li><li>जनावरको औषधि (एन्टिबायोटिक आदि) आफैँ नदिनुहोस् — तौलअनुसार भेटेरिनरीले मात्र तोक्छन्।</li></ul>", "तालिम": "<h3>कस्ता तालिम पाइन्छन्</h3><ul><li>तरकारी/फलफूल खेती, बिउ उत्पादन, मल व्यवस्थापन र रोग-कीरा नियन्त्रण।</li><li>गाई-भैंसी, बाख्रा, कुखुरा, सुँगुर पालन; दूध/मासु उत्पादन र खोर निर्माण।</li><li>मेसिन चलाउने, हिसाब किताब, सहकारी र बजार व्यवस्थापन।</li></ul><h3>कहाँ नाम दर्ता गर्ने</h3><ul><li>आफ्नो पालिकाको कृषि शाखा र पशु सेवा शाखामा नागरिकताको प्रतिलिपिसहित नाम दर्ता गर्नुहोस् — धेरै तालिम निःशुल्क हुन्छन्।</li><li>जिल्लाको कृषि ज्ञान केन्द्र र भेटेरिनरी अस्पताल तथा पशु सेवा विज्ञ केन्द्रमा तालिमको सूचना सोध्नुहोस्।</li><li>कृषक समूह/सहकारीमा आबद्ध भए तालिम र अनुदानको सूचना छिटो पाइन्छ।</li></ul><h3>तालिमपछि</h3><ul><li>सिकेको कुरा पहिले सानो जग्गा/थोरै जनावरमा प्रयोग गरेर हेर्नुहोस्, हिसाब टिप्नुहोस्।</li><li>प्रमाणपत्र र टिपोट सुरक्षित राख्नुहोस् — अनुदान/ऋण आवेदनमा काम लाग्छ।</li><li>घरैबाट सिक्न “सहायता भिडियो” मा विषयगत नेपाली भिडियो हेर्नुहोस्।</li></ul>", "बाख्रा र घाँस": "<h3>घाँसको योजना</h3><ul><li>वर्षभरि घाँस पुगोस् भनेर वर्षे (मकैचरी, ज्वार), बहुवर्षे (नेपियर, सेटेरिया) र डाले घाँस (इपिल-इपिल, टाँकी, बडहर) तीनै थरी रोप्नुहोस्।</li><li>कुन महिना कुन घाँस रोप्ने र बीउ कति चाहिन्छ — “घाँस गाइड” फाइलमा पूरा तालिका छ।</li><li>कोसेबाली घाँस (बर्सिम, लुसर्न, भटमासे) कुल घाँसको एक तिहाइभन्दा बढी नखुवाउनुहोस्, पेट फुल्छ।</li></ul><h3>दैनिक खुवाउने</h3><ul><li>बाख्रालाई शरीर तौलको करिब ३–५% हरियो/सुख्खा घाँस र १–२% दाना चाहिन्छ; सफा पानी र खनिज/नुनको ढिक्का सधैँ राखिदिनुहोस्।</li><li>नयाँ घाँस थोरैबाट सुरु गरेर बिस्तारै बढाउनुहोस्; भिजेको/कुहिएको घाँस नखुवाउनुहोस्।</li><li>पाठा-पाठी, ब्याउने र दूध दिने बाख्रालाई बढी पोषण चाहिन्छ — प्राविधिकसँग मात्रा मिलाउनुहोस्।</li></ul><h3>स्वास्थ्य तालिका</h3><ul><li>जुकाको औषधि ३–४ महिनामा, PPR र ET खोप तालिकाअनुसार लगाउनुहोस्।</li><li>खोर सुख्खा, हावा चल्ने र सफा राख्नुहोस्; बिरामी बाख्रा तुरुन्त छुट्टै राख्नुहोस्।</li><li>धेरै बाख्रा एकैपटक बिरामी भए पशु सेवा केन्द्रमा खबर गर्नुहोस्।</li></ul>", "सरकारी भेटेरिनरी": "<h3>कहाँ जाने</h3><ul><li>पालिकाको पशु सेवा शाखा — खोप, कृत्रिम गर्भाधान, जुकाको औषधि र सामान्य उपचारका लागि पहिलो ठाउँ।</li><li>जिल्लाको भेटेरिनरी अस्पताल तथा पशु सेवा विज्ञ केन्द्र — गम्भीर रोग, शल्यक्रिया र प्रयोगशाला जाँचका लागि।</li><li>नम्बर ठाउँअनुसार फरक हुन्छ — पालिका कार्यालयबाट सही नम्बर लिएर फोनमा सुरक्षित राख्नुहोस्।</li></ul><h3>जानुअघि तयारी</h3><ul><li>लक्षण कहिलेदेखि, खाना खाएको छ कि छैन, ज्वरो/झाडा/खोकी के छ — टिपेर जानुहोस्।</li><li>उमेर, ब्याएको मिति, खोप र पहिले दिएको औषधिको विवरण लैजानुहोस्।</li><li>बिरामी जनावरको फोटो/भिडियो खिचेर राख्नुहोस् — प्राविधिकलाई देखाउन काम लाग्छ।</li></ul><h3>महामारी शङ्का लागे</h3><ul><li>एकैपटक धेरै जनावर बिरामी हुने/मर्ने, मुख-खुरमा फोका, वा कुखुरा धेरै मर्ने भए तुरुन्त खबर गर्नुहोस्।</li><li>बिरामी जनावर छुट्टै राख्नुहोस्, मासु/दूध/फुल नबेच्नुहोस्, मरेका जनावर गाड्ने/जलाउने गर्नुहोस्।</li><li>खोप अभियानको सूचना आए नछुटाउनुहोस् — खोप नै सबैभन्दा सस्तो रोकथाम हो।</li></ul>", "मल–बीउ": "<h3>बीउ किन्दा</h3><ul><li>प्रमाणित/उन्नत बीउ मात्र किन्नुहोस्; प्याकेटमा जात, उम्रने क्षमता र म्याद हेर्नुहोस्, रसिद राख्नुहोस्।</li><li>आफ्नो ठाउँको उचाइ र मौसम सुहाउने जात छान्नुहोस् — तराईको जात पहाडमा नफल्न सक्छ।</li><li>बीउ उपचार (झोल मल/जैविक) गरेर रोप्दा रोग कम लाग्छ।</li></ul><h3>मल हाल्दा</h3><ul><li>माटो परीक्षणको रिपोर्टअनुसार मल हाल्नुहोस् — अन्दाजमा बढी मल हाल्दा खर्च र माटो दुवै बिग्रन्छ।</li><li>गोबर/कम्पोष्ट मलसँग रासायनिक मल मिसाउँदा उत्पादन र माटो दुवै राम्रो हुन्छ।</li><li>युरिया एकैपटक नहालेर २–३ पटकमा बाँड्नुहोस्; DAP/पोटास रोप्ने बेला हाल्नुहोस्।</li><li>आफ्नो जग्गाअनुसार मात्रा “मलको मात्रा” फाइलमा हिसाब गर्नुहोस्।</li></ul><h3>भण्डारण</h3><ul><li>बीउ र मल सुख्खा, चिसो र मुसा नपुग्ने ठाउँमा राख्नुहोस्; मल र बीउ छुट्टै राख्नुहोस्।</li><li>मलको बोरा भुइँमा सिधै नराखी काठ/प्लास्टिकमाथि राख्नुहोस्।</li></ul>", "बाली पात्रो": "<h3>महिनाअनुसार मुख्य काम</h3><ul><li>बैशाख–जेठ: धानको ब्याड, मकै गोडमेल, वर्षे तरकारी रोपाइँ, घाँस रोप्ने।</li><li>असार–साउन: धान रोपाइँ, मल टपड्रेस, झार नियन्त्रण, रोग-कीरा निगरानी।</li><li>भदौ–असोज: धान पाक्ने बेला, हिउँदे तरकारीको ब्याड, फलफूल टिप्ने।</li><li>कात्तिक–मंसिर: धान काट्ने, गहुँ/तोरी/आलु छर्ने, जै-बर्सिम घाँस रोप्ने।</li><li>पुस–माघ: गहुँ सिँचाइ र मल, तरकारी हेरचाह, फलफूल काँटछाँट।</li><li>फागुन–चैत: गहुँ काट्ने, बसन्ते मकै/तरकारी, बीउ छनोट र भण्डारण।</li></ul><h3>ध्यान दिनुहोस्</h3><ul><li>ठाउँको उचाइअनुसार समय २–४ हप्ता फरक पर्छ — पहाडमा ढिलो, तराईमा छिटो।</li><li>रोप्नुअघि “मौसम” फाइलमा ७ दिनको पूर्वानुमान हेर्नुहोस्।</li><li>आफ्नो बालीको मिति टिपेर राख्नुहोस् — अर्को वर्ष योजना बनाउन सजिलो हुन्छ।</li></ul>", "बीउ दर": "<h3>बीउ दर तालिका (प्रति रोपनी, करिब)</h3><ul><li>धान (ब्याडबाट): १.५–२ के.जी. · मकै: १–१.५ के.जी. · गहुँ: ५–६ के.जी.</li><li>तोरी: २००–३०० ग्राम · आलु (दाना): ६०–८० के.जी. · गोलभेँडा (ब्याड): १०–१५ ग्राम</li><li>काउली/बन्दा (ब्याड): १०–१५ ग्राम · प्याज (ब्याड): ४००–५०० ग्राम · सिमी: २–३ के.जी.</li></ul><h3>किन फरक पर्छ</h3><ul><li>जात, उम्रने क्षमता, रोप्ने दूरी र तरिका (छरुवा/हार) अनुसार दर फरक पर्छ।</li><li>उम्रने क्षमता कम भए बीउ अलि बढी राख्नुहोस्; प्याकेटको निर्देशन नै अन्तिम मान्नुहोस्।</li><li>१ रोपनी = ५०८ वर्ग मिटर; १ कठ्ठा = ३३८ वर्ग मिटर — जग्गा नापेर हिसाब गर्नुहोस्।</li></ul><h3>बीउ जोगाउने</h3><ul><li>राम्रो बोटबाट बीउ छानेर सुख्खा ठाउँमा लेबल लगाएर राख्नुहोस्।</li><li>रोप्नुअघि १०० दाना भिजाएर उम्रने प्रतिशत जाँच्नुहोस्।</li></ul>", "माटो परीक्षण": "<h3>नमुना कसरी लिने</h3><ul><li>खेतका ५–७ ठाउँबाट करिब ६ इन्च गहिराइको माटो खनेर मिसाउनुहोस्।</li><li>मिसाएको माटोबाट करिब ५०० ग्राम नमुना झोलामा हाल्नुहोस्; नाम, ठेगाना, जग्गा र बाली लेखेर टाँस्नुहोस्।</li><li>मल हालेको/गोबर थुपारेको ठाउँको माटो नमिसाउनुहोस्, नत्र रिपोर्ट बिग्रन्छ।</li></ul><h3>कहाँ बुझाउने</h3><ul><li>पालिकाको कृषि शाखा वा माटो परीक्षण प्रयोगशालामा बुझाउनुहोस् — धेरै ठाउँमा निःशुल्क/सस्तो हुन्छ, पहिले सोध्नुहोस्।</li><li>रिपोर्टमा pH, जैविक पदार्थ, नाइट्रोजन, फस्फोरस र पोटासको अवस्था आउँछ।</li></ul><h3>रिपोर्टपछि</h3><ul><li>रिपोर्टअनुसार मल र चुनको मात्रा मिलाउनुहोस् — अम्लीय माटोमा चुन, क्षारीयमा जैविक मल बढाउनुहोस्।</li><li>हरेक २–३ वर्षमा फेरि परीक्षण गर्नुहोस्; रिपोर्ट सुरक्षित राख्नुहोस्।</li></ul>", "बीमा": "<h3>के-केको बीमा हुन्छ</h3><ul><li>बाली बीमा: धान, मकै, तरकारी आदि प्राकृतिक प्रकोप/रोगबाट क्षति भए।</li><li>पशुधन बीमा: गाई, भैंसी, बाख्रा, कुखुरा मरे/क्षति भए।</li><li>सरकारले प्रिमियममा अनुदान दिने व्यवस्था छ — दर समयअनुसार बदलिन्छ, पालिका/बीमा कम्पनीमा सोध्नुहोस्।</li></ul><h3>कसरी गर्ने</h3><ul><li>नजिकको बीमा कम्पनीको शाखा वा पालिकाको कृषि/पशु शाखाबाट प्रक्रिया बुझ्नुहोस्।</li><li>पशु बीमामा कानको ट्याग र स्वास्थ्य प्रमाणपत्र चाहिन्छ; बालीमा जग्गा र बालीको विवरण चाहिन्छ।</li><li>पोलिसीको कागज र प्रिमियम तिरेको रसिद सुरक्षित राख्नुहोस्।</li></ul><h3>क्षति भएपछि</h3><ul><li>तुरुन्त बीमा कम्पनीलाई खबर गर्नुहोस् — ढिलो गरे दाबी नपाइन सक्छ।</li><li>क्षतिको फोटो/भिडियो खिच्नुहोस्, पालिकाबाट क्षतिको सिफारिस लिनुहोस्।</li></ul>", "सेवा र अनुदान": "<h3>कस्ता अनुदान आउँछन्</h3><ul><li>मेसिन/औजार, बीउ, मल, सिँचाइ, खोर निर्माण, घाँस रोपाइँ र बजार व्यवस्थापनमा अनुदानका सूचना आउँछन्।</li><li>पालिका, प्रदेश र सङ्घीय कार्यक्रमअनुसार प्रतिशत र प्रक्रिया फरक हुन्छ।</li></ul><h3>सूचना कहाँ हेर्ने</h3><ul><li>पालिकाको सूचना पाटी र वेबसाइट, कृषि/पशु शाखा र कृषक समूह/सहकारीबाट सूचना पाइन्छ।</li><li>आवेदनको म्याद छोटो हुन्छ — कागजात (नागरिकता, जग्गाको लालपुर्जा/करार, समूहको सिफारिस) पहिल्यै तयार राख्नुहोस्।</li></ul><h3>ठगीबाट जोगिनुहोस्</h3><ul><li>अनुदान मिलाइदिने भनेर पैसा माग्ने मान्छेलाई पैसा नदिनुहोस् — सरकारी अनुदानमा घुस लाग्दैन।</li><li>शङ्का लागे “ठगी गुनासो” फाइलबाट खबर गर्नुहोस्।</li></ul>", "सचेतना": "<h3>किनबेचमा सावधानी</h3><ul><li>सामान नपाई अग्रिम भुक्तानी नगर्नुहोस्; भेटेर/जाँचेर मात्र पैसा दिनुहोस्।</li><li>धेरै सस्तो मूल्य र “अहिले नै” भनेर हतार गराउने मान्छेदेखि सावधान रहनुहोस्।</li><li>ढुवानीमा सामान चढाएको फोटो र गाडी नम्बर लिएर मात्र पैसा पठाउनुहोस्।</li></ul><h3>फोन/अनलाइन ठगी</h3><ul><li>OTP, पासवर्ड र PIN कसैलाई नदिनुहोस् — बैंक/सरकार/कम्पनीले फोनमा माग्दैन।</li><li>अपरिचित लिङ्क नखोल्नुहोस्; पुरस्कार/लटरीको लोभमा पैसा नपठाउनुहोस्।</li></ul><h3>घर-खेतमा सुरक्षा</h3><ul><li>विषादी बच्चा र खानाबाट टाढा, लेबलसहित बन्द ठाउँमा राख्नुहोस्।</li><li>बिरामी जनावरको मासु/दूध नबेच्नुहोस्, नखानुहोस् — रोग मान्छेमा पनि सर्न सक्छ।</li></ul>", "सहायता": "<h3>वेबसाइट/एप कसरी चलाउने</h3><ul><li>बेच्न: “म बेच्छु” थिचेर फोटो, नाम, जिल्ला, दररेट र नम्बर हाल्नुहोस् — सबैले देख्छन्।</li><li>किन्न: “विज्ञापन हेर्ने” मा सामान खोलेर Message / Audio call / Video call थिच्नुहोस्।</li><li>कल बज्न दुवै जनाले वेबसाइट/एप खोलेर राखेको हुनुपर्छ; बन्द भए सूचना आउँदैन।</li></ul><h3>समस्या भए</h3><ul><li>फोटो नउठे इन्टरनेट जाँच्नुहोस् र फोटो सानो गरेर फेरि हाल्नुहोस्।</li><li>ठगी भए “ठगी गुनासो” बाट पठाउनुहोस् र प्रहरीको साइबर ब्युरोमा पनि उजुरी गर्नुहोस्।</li><li>रोगको शङ्का लागे “फोटोबाट रोग” मा लक्षण जाँच्नुहोस्, पक्का उपचारका लागि प्राविधिकलाई देखाउनुहोस्।</li></ul><h3>गोपनीयता</h3><ul><li>प्रोफाइल, हिसाब र अर्डर यही फोन/ब्राउजरमा रहन्छ; विज्ञापनमा दिएको नाम-नम्बर सबैले देख्छन्।</li><li>गोपनीयता नीति वेबसाइटको तलको लिङ्कमा हेर्नुहोस्।</li></ul>", "मौसम": "<h3>कसरी हेर्ने</h3><ul><li>“मौसम खोल्नुहोस्” थिचेर आफ्नो जिल्ला छान्नुहोस् — आजको र ७ दिनको पूर्वानुमान देखिन्छ।</li><li>तापक्रम, पानी पर्ने सम्भावना (%) र हावाको गति हेरेर कामको योजना बनाउनुहोस्।</li></ul><h3>काममा कसरी प्रयोग गर्ने</h3><ul><li>औषधि छर्कने दिन पानीको सम्भावना कम भएको दिन छान्नुहोस्, नत्र औषधि बग्छ।</li><li>धान/घाँस सुकाउने, मल हाल्ने र रोपाइँको दिन पूर्वानुमान हेरेर मिलाउनुहोस्।</li><li>चिसो (तुसारो) आउने देखिए तरकारी छोप्नुहोस्; धेरै गर्मीमा जनावरलाई छायाँ र पानी बढाउनुहोस्।</li></ul><h3>सीमा</h3><ul><li>पूर्वानुमान जिल्ला सदरमुकामको हो — आफ्नो गाउँमा अलि फरक पर्न सक्छ।</li><li>स्रोत: Open-Meteo, हरेक दिन आफैँ अपडेट हुन्छ।</li></ul>", "बजार भाउ": "<h3>कसरी हेर्ने</h3><ul><li>“बजार भाउ खोल्नुहोस्” थिच्दा कालीमाटी थोक बजारको आजको सरकारी भाउ देखिन्छ — न्यूनतम, अधिकतम र औसत।</li><li>सामानको नाम खोजेर आफ्नो सामानको भाउ हेर्नुहोस्; मिति र स्रोत सँगै लेखिएको हुन्छ।</li></ul><h3>भाउ कसरी प्रयोग गर्ने</h3><ul><li>बेच्न जानुअघि भाउ हेरेर ढुवानी खर्च घटाउँदा कति बच्छ हिसाब गर्नुहोस् — “हिसाब किताब” प्रयोग गर्नुहोस्।</li><li>आफ्नो जिल्लाका विज्ञापनका दररेट पनि त्यही पेजमा देखिन्छन् — तुलना गरेर मूल्य राख्नुहोस्।</li></ul><h3>सीमा</h3><ul><li>यो कालीमाटी (काठमाडौं) को थोक भाउ हो; जिल्लागत आधिकारिक दैनिक भाउ प्रकाशित हुँदैन, त्यसैले आफ्नो बजारमा अलि फरक पर्छ।</li><li>स्रोत: कालीमाटी फलफूल तथा तरकारी बजार विकास समिति, हरेक दिन आफैँ अपडेट हुन्छ।</li></ul>", "बजार ठाउँ": "<h3>मुख्य बजारहरू</h3><ul><li>कालीमाटी (काठमाडौं) देशकै सबैभन्दा ठूलो तरकारी-फलफूल थोक बजार हो।</li><li>आफ्नो जिल्लाको हाटबजारको दिन र ठाउँ पालिकाबाट बुझ्नुहोस् — हाटको दिन बेच्दा ग्राहक बढी हुन्छन्।</li><li>सङ्कलन केन्द्र/सहकारीमार्फत बेच्दा ढुवानी खर्च बाँडिन्छ।</li></ul><h3>बेच्न जानुअघि</h3><ul><li>“बजार भाउ” मा आजको भाउ हेर्नुहोस् र ढुवानी खर्च हिसाब गर्नुहोस्।</li><li>सामान सफा, छुट्ट्याएर (ग्रेडिङ) र राम्रो प्याकिङमा लैजाँदा भाउ राम्रो पाइन्छ।</li><li>तौल आफैँ जाँचेर जानुहोस्, रसिद लिनुहोस्।</li></ul>", "अनलाइन भुक्तानी": "<h3>सुरक्षित तरिका</h3><ul><li>eSewa / Khalti जस्ता वालेटबाट पठाउँदा नम्बर र नाम राम्ररी जाँच्नुहोस् — गलत नम्बरमा गएको पैसा फिर्ता गाह्रो हुन्छ।</li><li>सामान पाएर जाँचेपछि मात्र भुक्तानी गर्नु सबैभन्दा सुरक्षित हुन्छ।</li><li>भुक्तानीको स्क्रिनसट/रसिद सुरक्षित राख्नुहोस्।</li></ul><h3>ठगीबाट जोगिनुहोस्</h3><ul><li>OTP र PIN कसैलाई नदिनुहोस् — वालेट कम्पनीले फोनमा माग्दैन।</li><li>“पैसा पठाएँ” भनेको स्क्रिनसट मात्र हेरेर सामान नदिनुहोस् — आफ्नो वालेटमा पैसा आएको पक्का गर्नुहोस्।</li><li>यो वेबसाइट/एपले आफैँ भुक्तानी लिँदैन; पैसा सिधै किनबेच गर्नेहरूबीच हुन्छ।</li></ul>", "मलको मात्रा": "<h3>कसरी प्रयोग गर्ने</h3><ul><li>बाली र जग्गा (रोपनी) छानेर “हिसाब गर्नुहोस्” थिच्नुहोस् — युरिया, DAP र पोटासको करिब मात्रा आउँछ।</li><li>यो सामान्य सिफारिसको अन्दाज हो; माटो परीक्षणको रिपोर्ट भए त्यही मान्नुहोस्।</li></ul><h3>हाल्ने तरिका</h3><ul><li>DAP र पोटास रोप्ने बेला, युरिया २–३ पटकमा बाँडेर (टपड्रेस) हाल्नुहोस्।</li><li>गोबर/कम्पोष्ट मल सकेसम्म थप्नुहोस् — माटोको उर्वरता जोगिन्छ।</li><li>मल बिरुवाको फेदमा सिधै नछुनुहोस्, पानी हालेर वा माटोले छोप्नुहोस्।</li></ul>", "Word फाइलहरू": "<h3>कुन फाइलमा के छ</h3><ul><li>बाली पात्रो — महिनाअनुसार खेतीका मुख्य काम।</li><li>बीउ दर तालिका — बालीअनुसार प्रति रोपनी बीउ कति।</li><li>मलको मात्रा — बालीअनुसार मलको सिफारिस।</li><li>रोग उपचार मार्गदर्शन — रोगका लक्षण र उपचार।</li><li>हिसाब किताब फारम — किनेको/बेचेको/खर्च टिप्ने खाली फारम।</li></ul><h3>कसरी प्रयोग गर्ने</h3><ul><li>फाइल थिचेर डाउनलोड गर्नुहोस्; फोनमा Word/Docs एपले खुल्छ, प्रिन्ट पनि गर्न मिल्छ।</li><li>साथी किसानलाई WhatsApp/Messenger बाट पठाउन पनि मिल्छ।</li></ul>", "गाई हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>खाना खाएको छ? पानी सफा छ? गोठ सुख्खा छ?</li><li>दूधको मात्रा र थुनको अवस्था हेर्नुहोस्; खुट्टा/खुरमा घाउ छ कि हेर्नुहोस्।</li><li>असामान्य देखिए लक्षण टिपेर पशु सेवा केन्द्रमा फोन गर्नुहोस्।</li></ul>", "भैंसी हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>खाना-पानी, गोठको सरसफाइ र दूधको मात्रा हेर्नुहोस्।</li><li>गर्मीमा नुहाउन/हिलोमा बस्न पाएको छ कि हेर्नुहोस्।</li><li>घाँटी सुन्निएको वा ज्वरो देखिए तुरुन्त भेटेरिनरी बोलाउनुहोस्।</li></ul>", "बाख्रा हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>सबै बाख्रा खाना खाइरहेका छन्? झोक्राएको/छुट्टिएको छ कि हेर्नुहोस्।</li><li>पानी सफा छ? खोर सुख्खा छ? पाठा-पाठी न्यानो छन्?</li><li>झाडापखाला देखिए सोतर फेर्नुहोस् र प्राविधिकलाई खबर गर्नुहोस्।</li></ul>", "कुखुरा हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>दाना-पानी पुगेको छ? सोतर सुख्खा छ? मरेका कुखुरा छन् कि हेर्नुहोस्।</li><li>फुल टिपेर गन्नुहोस् — फुल घट्नु रोगको पहिलो सङ्केत हुन सक्छ।</li><li>धेरै मर्न थाले छुनु हुँदैन, तुरुन्त पशु सेवा केन्द्रमा खबर गर्नुहोस्।</li></ul>", "सुँगुर हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>दाना-पानी, खोरको सरसफाइ र पाठाको अवस्था हेर्नुहोस्।</li><li>गर्मीमा पानी छर्केर चिसो राख्नुहोस्।</li><li>ज्वरोसँगै नखाने देखिए छुट्टै राखेर भेटेरिनरी बोलाउनुहोस्।</li></ul>", "घोडा हेरचाह": "<h3>दैनिक जाँच सूची</h3><ul><li>खाना-पानी, खुर र नाल, काठीले बनाएको घाउ हेर्नुहोस्।</li><li>कामपछि चिसो हुन दिएर मात्र दाना-पानी दिनुहोस्।</li><li>पेट दुखेर गुड्ने देखिए खाना रोकेर तुरुन्त भेटेरिनरी बोलाउनुहोस्।</li></ul>"};
 $("infoGrid").innerHTML=INFO.map(([ic,label],i)=>
- `<button onclick="openInfo(${i})"><span class="ic">${ic}</span>${esc(label)}</button>`).join("");
+ `<button onclick="openInfo(${i})">${tilePhoto(label)}<span class="ic">${ic}</span>${esc(label)}</button>`).join("");
 function openInfo(i){
  const [ic,label,html]=INFO[i];
  if(html==="__DISEASE__")return openDiseaseGuide();
@@ -100847,11 +101196,63 @@ function openInfo(i){
    `<div class="row"><button class="btn" onclick="closeModal('pageModal');togglePanel('${panel}')">`+
    (html==="__WEATHER__"?"🌦️ मौसम खोल्नुहोस्":"💵 बजार भाउ खोल्नुहोस्")+"</button></div>");
   return;}
+ if(html==="__VET__")return openVet();
  if(html==="__FERT__")return openFertilizer();
  if(html==="__FODDER__")return openFodder();
  if(html==="__WEIGHT__")return openWeight();
  if(html==="__WORD__")return openWordFiles();
  openPage(label,infoPhoto(label)+html+(INFO_EXTRA[label]||""));}
+
+// Government veterinary by district: office + place + map for all
+// 77 districts. Phone numbers ONLY where verified on an official
+// government page (Bagmati ministry list, Karnali directorate, DLS);
+// other districts show no number rather than a wrong one.
+const VET_PHONES={
+ "काभ्रेपलाञ्चोक":["धुलिखेल","011-490266"],
+ "दोलखा":["चरिकोट","049-421115"],
+ "ललितपुर":["ललितपुर","01-5547377"],
+ "धादिङ":["धादिङ","010-520107"],
+ "सिन्धुली":["सिन्धुली","047-520185"],
+ "चितवन":["चितवन","056-520176"],
+ "मकवानपुर":["मकवानपुर","057-412828"],
+ "नुवाकोट":["नुवाकोट","010-560012"],
+ "सुर्खेत":["वीरेन्द्रनगर","083-520288"]};
+function openVet(){
+ const cur=store.get("district","काठमाडौँ");
+ openPage("सरकारी भेटेरिनरी — जिल्ला छान्नुहोस्",infoPhoto("सरकारी भेटेरिनरी")+
+ `<p>जनावर बिरामी भए आफ्नो जिल्ला छान्नुहोस्। जिल्लाको
+ <strong>भेटेरिनरी अस्पताल तथा पशु सेवा विज्ञ केन्द्र</strong> र
+ पालिकाको <strong>पशु सेवा शाखा</strong> मा उपचार, खोप र
+ कृत्रिम गर्भाधान हुन्छ।</p>
+ <label>जिल्ला</label><select id="vetDistrict">${DISTRICTS.map(d=>
+  `<option ${d===cur?"selected":""}>${d}</option>`).join("")}</select>
+ <div id="vetBody"></div>
+ <h3>जाँदा के लैजाने?</h3><ul>
+ <li>लक्षण, उमेर, खोपको विवरण टिपेर जानुहोस्।</li>
+ <li>महामारी शङ्का (एकैपटक धेरै जनावर बिरामी/मर्ने) भए तुरुन्त
+ खबर गर्नुहोस्, मासु नबेच्नुहोस्।</li></ul>
+ <p class="muted">केन्द्रीय कार्यालय: पशु सेवा विभाग, हरिहरभवन,
+ ललितपुर — <a href="tel:+97715422056">01-5422056</a> /
+ <a href="tel:+97715522059">01-5522059</a> (dls.gov.np)</p>${OFFICIAL}`);
+ const render=()=>{
+  const d=$("vetDistrict").value;store.set("district",d);
+  const v=VET_PHONES[d];
+  const q=encodeURIComponent("भेटेरिनरी अस्पताल तथा पशु सेवा विज्ञ केन्द्र "+d);
+  $("vetBody").innerHTML=`
+   <div class="kv"><span><strong>🏥 भेटेरिनरी अस्पताल तथा पशु सेवा
+   विज्ञ केन्द्र, ${esc(d)}</strong><br>
+   <span class="muted">ठाउँ: ${esc(d)} जिल्ला सदरमुकाम क्षेत्र${v?" ("+esc(v[0])+")":""}</span>
+   ${v?`<br>📞 <a href="tel:+977${v[1].replace(/-/g,"").replace(/^0/,"")}">${esc(v[1])}</a>
+   <span class="muted">(सरकारी वेबसाइटबाट, बदलिन सक्छ)</span>`
+   :`<br><span class="muted">यस जिल्लाको पक्का नम्बर यहाँ छैन —
+   पालिकाको पशु सेवा शाखाबाट सही नम्बर लिनुहोस्, गलत नम्बर राखिएको छैन।</span>`}
+   </span></div>
+   <div class="row"><a class="btn" target="_blank" rel="noopener"
+   style="text-align:center;text-decoration:none"
+   href="https://www.google.com/maps/search/?api=1&query=${q}">📍 नक्सामा हेर्नुहोस्</a>
+   ${v?`<a class="btn blue" style="text-align:center;text-decoration:none"
+   href="tel:+977${v[1].replace(/-/g,"").replace(/^0/,"")}">📞 फोन गर्नुहोस्</a>`:""}</div>`;};
+ $("vetDistrict").onchange=render;render();}
 function openFodder(){
  const GRASS=[
   ["नेपियर (बहुवर्षे)","फागुन–चैत र असार","डाँठ टुक्रा ६०×६० से.मी.","प्रति कठ्ठा करिब ९५० टुक्रा, प्रति बिघा करिब १९,००० टुक्रा","पहिलो काटाइ ७५–९० दिनमा, त्यसपछि हरेक ४५–६० दिनमा"],
@@ -100950,7 +101351,7 @@ def privacy_html():
 <h2>१. हामीले सङ्कलन गर्ने जानकारी</h2>
 <p>विज्ञापन हाल्दा तपाईंले दिने जानकारी मात्र सङ्कलन हुन्छ:</p>
 <ul><li>नाम</li><li>मोबाइल नम्बर र WhatsApp नम्बर (दिनुभएमा)</li>
-<li>जिल्ला</li><li>विज्ञापनका फोटो र विवरण (सामानको नाम, दररेट आदि)</li>
+<li>जिल्ला, र तपाईंले इच्छाले राख्नुभए ठाउँ/लोकेसन (GPS) — राखेको लोकेसन विज्ञापनमा सबैले नक्सामा देख्छन्; नराखे जिल्ला मात्र देखिन्छ, लोकेसन आफैँ लिइँदैन</li><li>विज्ञापनका फोटो र विवरण (सामानको नाम, दररेट आदि)</li>
 <li>एपभित्र किन्ने र बेच्नेले एक-अर्कालाई पठाएका मेसेज (च्याट) र मेसेज
 पठाउँदा देखिने नाम — यी मेसेज सर्भरमा सुरक्षित रहन्छन्, ताकि दुवै पक्षले
 कुराकानी हेर्न सकून्। भ्वाइस मेसेज पठाउनुभए त्यसको आवाज पनि सर्भरमा रहन्छ र कुराकानीका दुई पक्षले मात्र सुन्न सक्छन्</li>
@@ -100974,9 +101375,10 @@ def privacy_html():
 <p>हामी तपाईंको जानकारी विज्ञापन कम्पनी वा तेस्रो पक्षलाई बेच्दैनौं। विज्ञापनमा
 तपाईं आफैँले राखेको जानकारी भने अन्य प्रयोगकर्ताले देख्छन्, किनभने किनबेचका
 लागि त्यो आवश्यक छ।</p>
-<p><strong>भ्वाइस/भिडियो कल:</strong> एपभित्रको कल Jitsi Meet
-(jitsi-1.belnet.be) सेवाबाट चल्छ। कल गर्दा तपाईंको आवाज, भिडियो (भिडियो कलमा)
-र देखिने नाम त्यो सेवामार्फत अर्को पक्षसम्म जान्छ; कल हाम्रो सर्भरमा
+<p><strong>भ्वाइस/भिडियो कल:</strong> एपभित्रको कल फोन-देखि-फोन
+(WebRTC) चल्छ; कल जोड्ने साना सङ्केत मात्र हाम्रो सर्भर हुँदै जान्छन्।
+कल नजोडिए Jitsi Meet (jitsi.belnet.be) को अर्को बाटो पनि छ, त्यसमा
+आवाज/भिडियो त्यो सेवामार्फत जान्छ। कल हाम्रो सर्भरमा
 रेकर्ड वा सुरक्षित हुँदैन। हरेक कलका लागि अनुमान गर्न नसकिने छुट्टै
 कोठा (room) बनाइन्छ, र त्यसको निम्तो च्याटका दुई पक्षले मात्र देख्छन्।
 कल गर्न नचाहनुभए माइक्रोफोन/क्यामेराको अनुमति नदिनुहोस् — बाँकी एप
@@ -101139,6 +101541,9 @@ class Handler(BaseHTTPRequestHandler):
                     "application/xml; charset=utf-8")
             if path == "/health":
                 return self.send_json(200, {"ok": True, "app": site_name()})
+            if path == "/call":
+                return self.send_bytes(200, CALL_PAGE.encode(),
+                                       "text/html; charset=utf-8")
             if path == "/privacy":
                 return self.send_bytes(200, privacy_html().encode(), "text/html; charset=utf-8")
             if path == "/api/weather":
@@ -101160,6 +101565,10 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/messages", path)
             if m:
                 return self.list_messages(m.group(1), query)
+            m = re.fullmatch(
+                r"/api/conversations/([A-Za-z0-9-]+)/call-signal", path)
+            if m:
+                return self.list_call_signals(m.group(1), query)
             if path == "/api/admin/reports":
                 return self.admin_reports()
             if path.startswith("/photos/"):
@@ -101194,6 +101603,10 @@ class Handler(BaseHTTPRequestHandler):
             m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/call", path)
             if m:
                 return self.start_call(m.group(1))
+            m = re.fullmatch(
+                r"/api/conversations/([A-Za-z0-9-]+)/call-signal", path)
+            if m:
+                return self.post_call_signal(m.group(1))
             m = re.fullmatch(r"/api/conversations/([A-Za-z0-9-]+)/(block|report)", path)
             if m:
                 return self.block_or_report_conversation(m.group(1), m.group(2))
@@ -101294,11 +101707,13 @@ class Handler(BaseHTTPRequestHandler):
         with _db_lock, db() as conn:
             conn.execute(
                 "INSERT INTO listings (id,type,title,category,district,price,unit,"
-                "description,seller_name,mobile,whatsapp,photo_path,owner_token_hash,"
-                "hidden,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
+                "description,seller_name,mobile,whatsapp,photo_path,lat,lng,place,"
+                "owner_token_hash,hidden,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?)",
                 (listing_id, data["type"], data["title"], data["category"],
                  data["district"], data["price"], data["unit"], data["description"],
                  data["seller_name"], data["mobile"], data["whatsapp"], photo_path,
+                 data.get("lat"), data.get("lng"), data.get("place", ""),
                  hashlib.sha256(owner_token.encode()).hexdigest(), now))
             row = conn.execute("SELECT * FROM listings WHERE id=?", (listing_id,)).fetchone()
         # ownerToken is returned ONCE; the app must store it to delete later.
@@ -101571,10 +101986,69 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(200, file_path.read_bytes(),
                         row["audio_mime"] or "audio/webm")
 
+
+    def post_call_signal(self, conversation_id):
+        """WebRTC signaling (offer/answer/ICE/bye) between the two
+        chat participants. Audio/video go phone-to-phone (WebRTC);
+        this server only relays the small setup messages. Signals
+        older than 10 minutes are deleted."""
+        data = self.read_json()
+        room = data.get("room") or ""
+        kind = data.get("kind") or ""
+        payload = data.get("payload")
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,80}", room):
+            raise BadRequest("कल मिलेन")
+        if kind not in ("offer", "answer", "ice", "bye"):
+            raise BadRequest("कल मिलेन")
+        payload_json = json.dumps(payload)
+        if len(payload_json) > 20000:
+            raise BadRequest("कल मिलेन")
+        with _db_lock, db() as conn:
+            conv = self.get_conversation(conn, conversation_id)
+            if not conv:
+                return self.error_json(404, "कुराकानी भेटिएन")
+            role = self.caller_role(conv)
+            if not role:
+                return self.error_json(403, "यो कुराकानीमा कल गर्ने अनुमति छैन")
+            if conv["blocked"]:
+                return self.error_json(403, "यो कुराकानी बन्द गरिएको छ")
+            now = int(time.time() * 1000)
+            conn.execute(
+                "DELETE FROM call_signals WHERE created_at<?",
+                (now - 600000,))
+            cur = conn.execute(
+                "INSERT INTO call_signals (conversation_id,room,"
+                "sender_role,kind,payload,created_at) VALUES (?,?,?,?,?,?)",
+                (conversation_id, room, role, kind, payload_json, now))
+            self.send_json(201, {"id": cur.lastrowid})
+
+    def list_call_signals(self, conversation_id, query):
+        room = query.get("room", [""])[0]
+        try:
+            after = int(query.get("after", ["0"])[0])
+        except ValueError:
+            after = 0
+        if not re.fullmatch(r"[A-Za-z0-9-]{8,80}", room):
+            raise BadRequest("कल मिलेन")
+        with _db_lock, db() as conn:
+            conv = self.get_conversation(conn, conversation_id)
+            if not conv:
+                return self.error_json(404, "कुराकानी भेटिएन")
+            role = self.caller_role(conv)
+            if not role:
+                return self.error_json(403, "यो कुराकानीमा कल गर्ने अनुमति छैन")
+            rows = conn.execute(
+                "SELECT * FROM call_signals WHERE conversation_id=? "
+                "AND room=? AND sender_role!=? AND id>? ORDER BY id",
+                (conversation_id, room, role, after)).fetchall()
+            self.send_json(200, {"signals": [
+                {"id": r["id"], "kind": r["kind"],
+                 "payload": json.loads(r["payload"])} for r in rows]})
+
     def start_call(self, conversation_id):
         """Voice/video call invite between the two chat participants.
 
-        The call itself runs on Jitsi Meet (jitsi-1.belnet.be, one
+        The call itself runs on Jitsi Meet (jitsi.belnet.be, one
         host for both sides; the host is embedded in the invite) in an
         unguessable random room; this server only checks that the caller
         is one of the two participants and drops an invite message into
