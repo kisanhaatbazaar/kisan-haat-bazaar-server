@@ -481,6 +481,17 @@ def row_to_conversation(conn, row, role):
         "SELECT COUNT(*) c FROM messages WHERE conversation_id=? "
         "AND sender_role=? AND created_at>?",
         (row["id"], other, last_read)).fetchone()["c"]
+    # Incoming-call ringing (website/app OPEN only; no push): if the
+    # newest message is a fresh call invite from the OTHER side and it
+    # is still unread, clients poll this and ring full-screen.
+    incoming_call = None
+    if last and last["sender_role"] == other and unread > 0:
+        m = re.search(r"\[call:(voice|video):([A-Za-z0-9-]+)\]",
+                      last["body"] or "")
+        age_ms = int(time.time() * 1000) - int(last["created_at"])
+        if m and 0 <= age_ms <= 120000:
+            incoming_call = {"type": m.group(1), "room": m.group(2),
+                             "at": int(last["created_at"])}
     return {
         "id": row["id"],
         "listingId": row["listing_id"],
@@ -494,6 +505,8 @@ def row_to_conversation(conn, row, role):
         "lastMessage": last["body"] if last else "",
         "lastMessageAt": last["created_at"] if last else row["created_at"],
         "unreadCount": unread,
+        "lastSenderRole": last["sender_role"] if last else "",
+        "incomingCall": incoming_call,
         "createdAt": row["created_at"],
     }
 
@@ -91991,7 +92004,7 @@ const store={get(k,d){try{const v=localStorage.getItem("khb_"+k);return v==null?
 
 // ---- language: नेपाली (default) / English, remembered on this device ----
 let LANG=store.get("lang","ne");
-const I18N=[["तरकारी · फलफूल · गाई–भैंसी · कुखुरा किनबेच", "Vegetables · Fruits · Cows–Buffaloes · Chickens for sale"], ["सेटिङ नेपाली", "Settings English"], ["⚙️ सेटिङ", "⚙️ Settings"], ["सबै ७७ जिल्ला", "All 77 districts"], ["किन्ने–बेच्ने सिधा सम्पर्क", "Direct buyer–seller contact"], ["नमुना स्पष्ट चिन्हसहित", "Samples clearly marked"], ["मेरो Profile", "My Profile"], ["आफ्नो नाम र फोटो राख्नुहोस्", "Add your name and photo"], ["आजको मौसम र भाउ", "Today's weather and prices"], ["आजको मौसम", "Today's weather"], ["आजको रेट भाव", "Today's rates"], ["आजको बजार भाउ", "Today's market prices"], ["आफ्नो जिल्लाको आजको र ७ दिनको मौसम हेर्नुहोस्", "See today's and 7-day weather for your district"], ["सरकारी भाउ — हरेक दिन आफैँ अपडेट हुन्छ।", "Government prices — updated daily."], ["७ दिन →", "7 days →"], ["सबै →", "All →"], ["म बेच्छु", "I sell"], ["म किन्छु", "I buy"], ["फोटोबाट रोग", "Disease from photo"], ["रोग उपचार", "Disease treatment"], ["सहायता", "Help"], ["के किनबेच गर्ने? फोटो थिच्नुहोस्", "What to buy/sell? Tap a photo"], ["तरकारी पाउने", "Vegetables"], ["फलफूल पाउने", "Fruits"], ["गाई पाउने", "Cows"], ["भैंसी पाउने", "Buffaloes"], ["कुखुरा पाउने", "Chickens"], ["बाख्रा पाउने", "Goats"], ["अन्नबाली पाउने", "Grains"], ["बीउ पाउने", "Seeds"], ["मल पाउने", "Fertilizer"], ["औजार पाउने", "Tools"], ["ढुवानी पाउने", "Transport"], ["अन्य पाउने", "Other"], ["विज्ञापनहरू", "Listings"], ["बेच्ने र किन्ने सबै", "All sell & buy"], ["बेच्ने सामान", "Items for sale"], ["किन्न खोजेको", "Wanted to buy"], ["सबै वर्ग", "All categories"], ["सबै जिल्ला (७७)", "All districts (77)"], ["विज्ञापन ल्याउँदै…", "Loading listings…"], ["ग्राहक सुविधा — थिचेर खोल्नुहोस्", "Customer services — tap to open"], ["थप सुविधा — किसानका हिसाब र सूचना", "More services — farm calculators & alerts"], ["अरू जानकारी — फाइल थिच्नुहोस्, भित्र मात्र खुल्छ", "More information — tap a file to open"], ["मनपरेको सामान", "Favorites"], ["हिसाब किताब", "Accounts"], ["सहायता भिडियो", "Help videos"], ["ठगी गुनासो", "Fraud report"], ["भाउ सूचना", "Price alert"], ["ढुवानी हिसाब", "Transport calculator"], ["ऋण हिसाब", "Loan calculator"], ["दूध रेकर्ड", "Milk record"], ["पशु तौल अनुमान", "Animal weight estimate"], ["तौल नाप्ने तरिका", "How to weigh animals"], ["बीउ हिसाब", "Seed calculator"], ["बाली पात्रो reminder", "Crop calendar reminder"], ["विशेषज्ञलाई सोध्नुहोस्", "Ask an expert"], ["मौसम सचेतना", "Weather alert"], ["औषधि प्रयोग", "Medicine use"], ["तालिम", "Training"], ["बाख्रा र घाँस", "Goats & fodder"], ["गाई हेरचाह", "Cow care"], ["भैंसी हेरचाह", "Buffalo care"], ["बाख्रा हेरचाह", "Goat care"], ["कुखुरा हेरचाह", "Chicken care"], ["सुँगुर हेरचाह", "Pig care"], ["घोडा हेरचाह", "Horse care"], ["घाँस गाइड", "Fodder guide"], ["सरकारी भेटेरिनरी", "Government veterinary"], ["मल–बीउ", "Fertilizer–seed"], ["बाली पात्रो", "Crop calendar"], ["बीउ दर", "Seed rate"], ["माटो परीक्षण", "Soil testing"], ["बीमा", "Insurance"], ["सेवा र अनुदान", "Services & grants"], ["सचेतना", "Awareness"], ["बजार भाउ", "Market prices"], ["बजार ठाउँ", "Market places"], ["अनलाइन भुक्तानी", "Online payment"], ["मलको मात्रा", "Fertilizer amount"], ["Word फाइलहरू", "Word files"], ["गोपनीयता नीति", "Privacy policy"], ["नमुना चिन्ह भएका विज्ञापन उदाहरण मात्र हुन्, त्यसमा सम्पर्क नम्बर छैन।", "Listings marked Sample are examples only, with no contact number."], ["वर्गका फोटो: Unsplash", "Category photos: Unsplash"], ["यहाँ सर्च गर्नुहोस्...", "Search here..."], ["बोलेर खोज्नुहोस्", "Search by voice"], ["खोज्नुहोस्", "Search"], ["पछाडि", "Back"], ["गृहपृष्ठ", "Home"], ["कुराकानी", "Chats"], ["विज्ञापन", "Listings"], ["मेरा", "Mine"], ["आफ्नो विज्ञापन हाल्नुहोस्", "Post your listing"], ["तारा (*) भएका मात्र भरे पुग्छ। नाम/नम्बर प्रोफाइलबाट आफैँ भरिन्छ।", "Only starred (*) fields are required. Name/number fill from your profile."], ["बेच्ने कि किन्न खोजेको?", "Selling or buying?"], ["सामानको नाम *", "Item name *"], ["वर्ग *", "Category *"], ["जिल्ला *", "District *"], ["दररेट (रु.) *", "Rate (Rs.) *"], ["एकाइ *", "Unit *"], ["विवरण", "Description"], ["तपाईंको नाम *", "Your name *"], ["मोबाइल नम्बर *", "Mobile number *"], ["WhatsApp नम्बर (फरक भए मात्र)", "WhatsApp number (only if different)"], ["फोटो (क्यामेराबाट खिच्न पनि मिल्छ)", "Photo (camera works too)"], ["नाम र नम्बर विज्ञापनमा सबैले देख्छन्।", "Everyone sees your name and number on the listing."], ["विज्ञापन हाल्नुहोस्", "Post listing"], ["रद्द गर्नुहोस्", "Cancel"], ["बन्द गर्नुहोस्", "Close"], ["मेसेज लेख्नुहोस्…", "Write a message…"], ["पठाउनुहोस्", "Send"], ["भ्वाइस मेसेज रेकर्ड गर्नुहोस्", "Record a voice message"], ["🔴 रेकर्ड हुँदैछ…", "🔴 Recording…"], ["सेकेन्ड", "seconds"], ["⏹ रोक्नुहोस्", "⏹ Stop"], ["रद्द", "Cancel"], ["🎤 पठाउनुहोस्", "🎤 Send"], ["📞 भ्वाइस कल", "📞 Voice call"], ["🎥 भिडियो कल", "🎥 Video call"], ["कल अर्को पक्षले च्याटमा आएको निम्तोबाट जोडिएपछि चल्छ।", "The call starts when the other person joins from the chat invite."], ["एप बन्द भए सूचना आउँदैन (push notification अझै छैन)।", "No notification when the app is closed (no push yet)."], ["भाषा:", "Language:"], ["मेरो जिल्ला (मौसम र भाउका लागि)", "My district (for weather & prices)"], ["सुरक्षित गर्नुहोस्", "Save"], ["सेटिङ सुरक्षित भयो।", "Settings saved."], ["Profile सुरक्षित भयो।", "Profile saved."], ["तपाईंको नाम", "Your name"], ["मोबाइल नम्बर", "Mobile number"], ["जिल्ला", "District"], ["फोटो", "Photo"], ["नाम, फोटो र नम्बर यही फोन/ब्राउजरमा मात्र रहन्छ। विज्ञापन हाल्दा नाम र नम्बर आफैँ भरिन्छ।", "Name, photo and number stay on this phone/browser. They auto-fill when posting."], ["मेरा विज्ञापन", "My listings"], ["मेरा कुराकानी", "My chats"], ["मौसम ल्याउँदै…", "Loading weather…"], ["बजार भाउ ल्याउँदै…", "Loading prices…"], ["सबै ७७ जिल्लाको मौसम हरेक दिन आफैँ अपडेट हुन्छ।", "Weather for all 77 districts updates daily."], ["भाउ खोज्नुहोस्… जस्तै: गोलभेडा", "Search prices… e.g. tomato"], ["नमुना", "Sample"], ["रु.", "Rs."], ["किन्ने", "Buyer"], ["बेच्ने", "Seller"], ["तरकारी", "Vegetables"], ["फलफूल", "Fruits"], ["अन्न-दाल", "Grains & pulses"], ["बीउ", "Seeds"], ["पशुपन्छी", "Livestock"], ["मेसिन", "Machines"], ["ढुवानी", "Transport"], ["अन्य", "Other"], ["मल", "Fertilizer"], ["गाई", "Cow"], ["भैंसी", "Buffalo"], ["बाख्रा", "Goat"], ["कुखुरा", "Chicken"], ["सुँगुर", "Pig"], ["बँदेल", "Wild boar"], ["घोडा", "Horse"], ["मौसम", "Weather"], ["आजको", "Today's"], ["कुराकानीमा छ", "In discussion"], ["पक्का भयो", "Confirmed"], ["बाटोमा छ", "On the way"], ["पुग्यो", "Delivered"], ["रद्द भयो", "Cancelled"], ["👥 विज्ञापन हालेका ग्राहकहरू", "👥 Customers who posted listings"], ["विज्ञापन हालेका किसान/ग्राहकहरू यहाँ देखिन्छन्। नम्बर विज्ञापनमा दिएको भए मात्र देखिन्छ।", "Farmers/customers who posted listings appear here. A number shows only if given on the listing."], ["☎️ फोन कल", "☎️ Phone call"], ["🎤 भ्वाइस मेसेज", "🎤 Voice message"], ["😊 इमोजी", "😊 Emoji"], ["📞 कल गर्नुहोस्", "📞 Call"], ["💬 Message", "💬 Message"], ["📞 Audio call", "📞 Audio call"], ["🎥 Video call", "🎥 Video call"], ["नचले अर्को server बाट जोडिनुहोस्", "If it does not open, join via the other server"], ["ग्राहक सूची ल्याउँदै…", "Loading customers…"]];
+const I18N=[["तरकारी · फलफूल · गाई–भैंसी · कुखुरा किनबेच", "Vegetables · Fruits · Cows–Buffaloes · Chickens for sale"], ["सेटिङ नेपाली", "Settings English"], ["⚙️ सेटिङ", "⚙️ Settings"], ["सबै ७७ जिल्ला", "All 77 districts"], ["किन्ने–बेच्ने सिधा सम्पर्क", "Direct buyer–seller contact"], ["नमुना स्पष्ट चिन्हसहित", "Samples clearly marked"], ["मेरो Profile", "My Profile"], ["आफ्नो नाम र फोटो राख्नुहोस्", "Add your name and photo"], ["आजको मौसम र भाउ", "Today's weather and prices"], ["आजको मौसम", "Today's weather"], ["आजको रेट भाव", "Today's rates"], ["आजको बजार भाउ", "Today's market prices"], ["आफ्नो जिल्लाको आजको र ७ दिनको मौसम हेर्नुहोस्", "See today's and 7-day weather for your district"], ["सरकारी भाउ — हरेक दिन आफैँ अपडेट हुन्छ।", "Government prices — updated daily."], ["७ दिन →", "7 days →"], ["सबै →", "All →"], ["म बेच्छु", "I sell"], ["म किन्छु", "I buy"], ["फोटोबाट रोग", "Disease from photo"], ["रोग उपचार", "Disease treatment"], ["सहायता", "Help"], ["के किनबेच गर्ने? फोटो थिच्नुहोस्", "What to buy/sell? Tap a photo"], ["तरकारी पाउने", "Vegetables"], ["फलफूल पाउने", "Fruits"], ["गाई पाउने", "Cows"], ["भैंसी पाउने", "Buffaloes"], ["कुखुरा पाउने", "Chickens"], ["बाख्रा पाउने", "Goats"], ["अन्नबाली पाउने", "Grains"], ["बीउ पाउने", "Seeds"], ["मल पाउने", "Fertilizer"], ["औजार पाउने", "Tools"], ["ढुवानी पाउने", "Transport"], ["अन्य पाउने", "Other"], ["विज्ञापनहरू", "Listings"], ["बेच्ने र किन्ने सबै", "All sell & buy"], ["बेच्ने सामान", "Items for sale"], ["किन्न खोजेको", "Wanted to buy"], ["सबै वर्ग", "All categories"], ["सबै जिल्ला (७७)", "All districts (77)"], ["विज्ञापन ल्याउँदै…", "Loading listings…"], ["ग्राहक सुविधा — थिचेर खोल्नुहोस्", "Customer services — tap to open"], ["थप सुविधा — किसानका हिसाब र सूचना", "More services — farm calculators & alerts"], ["अरू जानकारी — फाइल थिच्नुहोस्, भित्र मात्र खुल्छ", "More information — tap a file to open"], ["मनपरेको सामान", "Favorites"], ["हिसाब किताब", "Accounts"], ["सहायता भिडियो", "Help videos"], ["ठगी गुनासो", "Fraud report"], ["भाउ सूचना", "Price alert"], ["ढुवानी हिसाब", "Transport calculator"], ["ऋण हिसाब", "Loan calculator"], ["दूध रेकर्ड", "Milk record"], ["पशु तौल अनुमान", "Animal weight estimate"], ["तौल नाप्ने तरिका", "How to weigh animals"], ["बीउ हिसाब", "Seed calculator"], ["बाली पात्रो reminder", "Crop calendar reminder"], ["विशेषज्ञलाई सोध्नुहोस्", "Ask an expert"], ["मौसम सचेतना", "Weather alert"], ["औषधि प्रयोग", "Medicine use"], ["तालिम", "Training"], ["बाख्रा र घाँस", "Goats & fodder"], ["गाई हेरचाह", "Cow care"], ["भैंसी हेरचाह", "Buffalo care"], ["बाख्रा हेरचाह", "Goat care"], ["कुखुरा हेरचाह", "Chicken care"], ["सुँगुर हेरचाह", "Pig care"], ["घोडा हेरचाह", "Horse care"], ["घाँस गाइड", "Fodder guide"], ["सरकारी भेटेरिनरी", "Government veterinary"], ["मल–बीउ", "Fertilizer–seed"], ["बाली पात्रो", "Crop calendar"], ["बीउ दर", "Seed rate"], ["माटो परीक्षण", "Soil testing"], ["बीमा", "Insurance"], ["सेवा र अनुदान", "Services & grants"], ["सचेतना", "Awareness"], ["बजार भाउ", "Market prices"], ["बजार ठाउँ", "Market places"], ["अनलाइन भुक्तानी", "Online payment"], ["मलको मात्रा", "Fertilizer amount"], ["Word फाइलहरू", "Word files"], ["गोपनीयता नीति", "Privacy policy"], ["नमुना चिन्ह भएका विज्ञापन उदाहरण मात्र हुन्, त्यसमा सम्पर्क नम्बर छैन।", "Listings marked Sample are examples only, with no contact number."], ["वर्गका फोटो: Unsplash", "Category photos: Unsplash"], ["यहाँ सर्च गर्नुहोस्...", "Search here..."], ["बोलेर खोज्नुहोस्", "Search by voice"], ["खोज्नुहोस्", "Search"], ["पछाडि", "Back"], ["गृहपृष्ठ", "Home"], ["कुराकानी", "Chats"], ["विज्ञापन", "Listings"], ["मेरा", "Mine"], ["आफ्नो विज्ञापन हाल्नुहोस्", "Post your listing"], ["तारा (*) भएका मात्र भरे पुग्छ। नाम/नम्बर प्रोफाइलबाट आफैँ भरिन्छ।", "Only starred (*) fields are required. Name/number fill from your profile."], ["बेच्ने कि किन्न खोजेको?", "Selling or buying?"], ["सामानको नाम *", "Item name *"], ["वर्ग *", "Category *"], ["जिल्ला *", "District *"], ["दररेट (रु.) *", "Rate (Rs.) *"], ["एकाइ *", "Unit *"], ["विवरण", "Description"], ["तपाईंको नाम *", "Your name *"], ["मोबाइल नम्बर *", "Mobile number *"], ["WhatsApp नम्बर (फरक भए मात्र)", "WhatsApp number (only if different)"], ["फोटो (क्यामेराबाट खिच्न पनि मिल्छ)", "Photo (camera works too)"], ["नाम र नम्बर विज्ञापनमा सबैले देख्छन्।", "Everyone sees your name and number on the listing."], ["विज्ञापन हाल्नुहोस्", "Post listing"], ["रद्द गर्नुहोस्", "Cancel"], ["बन्द गर्नुहोस्", "Close"], ["मेसेज लेख्नुहोस्…", "Write a message…"], ["पठाउनुहोस्", "Send"], ["भ्वाइस मेसेज रेकर्ड गर्नुहोस्", "Record a voice message"], ["🔴 रेकर्ड हुँदैछ…", "🔴 Recording…"], ["सेकेन्ड", "seconds"], ["⏹ रोक्नुहोस्", "⏹ Stop"], ["रद्द", "Cancel"], ["🎤 पठाउनुहोस्", "🎤 Send"], ["📞 भ्वाइस कल", "📞 Voice call"], ["🎥 भिडियो कल", "🎥 Video call"], ["कल अर्को पक्षले च्याटमा आएको निम्तोबाट जोडिएपछि चल्छ।", "The call starts when the other person joins from the chat invite."], ["एप बन्द भए सूचना आउँदैन (push notification अझै छैन)।", "No notification when the app is closed (no push yet)."], ["भाषा:", "Language:"], ["मेरो जिल्ला (मौसम र भाउका लागि)", "My district (for weather & prices)"], ["सुरक्षित गर्नुहोस्", "Save"], ["सेटिङ सुरक्षित भयो।", "Settings saved."], ["Profile सुरक्षित भयो।", "Profile saved."], ["तपाईंको नाम", "Your name"], ["मोबाइल नम्बर", "Mobile number"], ["जिल्ला", "District"], ["फोटो", "Photo"], ["नाम, फोटो र नम्बर यही फोन/ब्राउजरमा मात्र रहन्छ। विज्ञापन हाल्दा नाम र नम्बर आफैँ भरिन्छ।", "Name, photo and number stay on this phone/browser. They auto-fill when posting."], ["मेरा विज्ञापन", "My listings"], ["मेरा कुराकानी", "My chats"], ["मौसम ल्याउँदै…", "Loading weather…"], ["बजार भाउ ल्याउँदै…", "Loading prices…"], ["सबै ७७ जिल्लाको मौसम हरेक दिन आफैँ अपडेट हुन्छ।", "Weather for all 77 districts updates daily."], ["भाउ खोज्नुहोस्… जस्तै: गोलभेडा", "Search prices… e.g. tomato"], ["नमुना", "Sample"], ["रु.", "Rs."], ["किन्ने", "Buyer"], ["बेच्ने", "Seller"], ["तरकारी", "Vegetables"], ["फलफूल", "Fruits"], ["अन्न-दाल", "Grains & pulses"], ["बीउ", "Seeds"], ["पशुपन्छी", "Livestock"], ["मेसिन", "Machines"], ["ढुवानी", "Transport"], ["अन्य", "Other"], ["मल", "Fertilizer"], ["गाई", "Cow"], ["भैंसी", "Buffalo"], ["बाख्रा", "Goat"], ["कुखुरा", "Chicken"], ["सुँगुर", "Pig"], ["बँदेल", "Wild boar"], ["घोडा", "Horse"], ["मौसम", "Weather"], ["आजको", "Today's"], ["कुराकानीमा छ", "In discussion"], ["पक्का भयो", "Confirmed"], ["बाटोमा छ", "On the way"], ["पुग्यो", "Delivered"], ["रद्द भयो", "Cancelled"], ["👥 विज्ञापन हालेका ग्राहकहरू", "👥 Customers who posted listings"], ["विज्ञापन हालेका किसान/ग्राहकहरू यहाँ देखिन्छन्। नम्बर विज्ञापनमा दिएको भए मात्र देखिन्छ।", "Farmers/customers who posted listings appear here. A number shows only if given on the listing."], ["☎️ फोन कल", "☎️ Phone call"], ["🎤 भ्वाइस मेसेज", "🎤 Voice message"], ["😊 इमोजी", "😊 Emoji"], ["📞 कल गर्नुहोस्", "📞 Call"], ["💬 Message", "💬 Message"], ["📞 Audio call", "📞 Audio call"], ["🎥 Video call", "🎥 Video call"], ["नचले अर्को server बाट जोडिनुहोस्", "If it does not open, join via the other server"], ["📞 कल आइरहेको छ…", "📞 Incoming call…"], ["✅ उठाउनुहोस्", "✅ Accept"], ["📵 काट्नुहोस्", "📵 Reject"], ["वेबसाइट/एप खुला हुँदा मात्र कल बज्छ। बन्द भए सूचना आउँदैन।", "Calls ring only while the website/app is open. No alert when closed."], ["ग्राहक सूची ल्याउँदै…", "Loading customers…"]];
 function trText(s){if(LANG!=="en"||!s)return s;let out=String(s);
  for(const pair of I18N)out=out.split(pair[0]).join(pair[1]);
  return out.replace(/[०-९]/g,d=>"०१२३४५६७८९".indexOf(d));}
@@ -92726,17 +92739,87 @@ $("dialBtn").onclick=()=>{const raw=$("dialNumber").value.replace(/[०-९]/g,d
  if(digits.length<7||digits.length>15){alert("सही फोन नम्बर हान्नुहोस् (जस्तै 98XXXXXXXX)।");$("dialNumber").focus();return;}
  const full=digits.startsWith("977")?digits:(digits.length===10?"977"+digits:digits);
  location.href="tel:+"+full;};
-// No push: refresh unread counts + call invites while the page is open,
-// so the other side's message/call shows without reopening the site.
+// ---- incoming-call ringing (page OPEN only; closed = no push) ----
+// Poll conversations every 3s; a fresh unread call invite from the
+// other side (server sets incomingCall) rings full-screen with a
+// WebAudio ringtone + vibration, Accept joins the call, Reject
+// dismisses and tells the caller in chat. Browsers only allow sound
+// after the user has tapped somewhere once, so unlock audio on the
+// first tap; the overlay + vibration still show without it.
+let ringConv=null,ringAudio=null,ringTimer=null,ringCtx=null;
+const ringSeen=new Set(store.get("ring_seen",[]));
+function ringMarkSeen(room){ringSeen.add(room);
+ store.set("ring_seen",[...ringSeen].slice(-30));}
+function unlockRingAudio(){try{
+ if(!ringCtx)ringCtx=new (window.AudioContext||window.webkitAudioContext)();
+ if(ringCtx.state==="suspended")ringCtx.resume();}catch(e){}}
+document.addEventListener("pointerdown",unlockRingAudio,{passive:true});
+document.addEventListener("keydown",unlockRingAudio);
+function ringBeep(){try{if(!ringCtx)return;
+ const t0=ringCtx.currentTime;
+ [0,0.35].forEach(off=>{const o=ringCtx.createOscillator(),
+  g=ringCtx.createGain();o.type="sine";o.frequency.value=880;
+  g.gain.setValueAtTime(0.0001,t0+off);
+  g.gain.exponentialRampToValueAtTime(0.25,t0+off+0.03);
+  g.gain.exponentialRampToValueAtTime(0.0001,t0+off+0.28);
+  o.connect(g).connect(ringCtx.destination);
+  o.start(t0+off);o.stop(t0+off+0.3);});}catch(e){}}
+function stopRinging(){clearInterval(ringTimer);ringTimer=null;
+ if(navigator.vibrate)navigator.vibrate(0);
+ const el=$("ringOverlay");if(el)el.remove();ringConv=null;}
+function showRinging(c){
+ if(ringConv&&ringConv.incomingCall.room===c.incomingCall.room)return;
+ stopRinging();ringConv=c;
+ const ic=c.incomingCall;
+ const other=c.role==="seller"?c.buyerName:c.sellerName;
+ const el=document.createElement("div");el.id="ringOverlay";
+ el.setAttribute("role","alertdialog");
+ el.style.cssText="position:fixed;inset:0;z-index:9999;background:#123d1e;"+
+  "color:#fff;display:flex;flex-direction:column;align-items:center;"+
+  "justify-content:center;gap:14px;text-align:center;padding:24px";
+ el.innerHTML=`<div style="font-size:64px">${ic.type==="video"?"🎥":"📞"}</div>
+  <div style="font-size:22px;font-weight:700">📞 कल आइरहेको छ…</div>
+  <div style="font-size:30px;font-weight:800">${esc(other)}</div>
+  <div style="opacity:.85">${esc(c.listingTitle)} · ${ic.type==="video"?"भिडियो कल":"भ्वाइस कल"}</div>
+  <div style="display:flex;gap:18px;margin-top:18px;flex-wrap:wrap;justify-content:center">
+   <button id="ringAccept" style="background:#2e7d32;color:#fff;border:0;border-radius:999px;padding:18px 34px;font-size:20px;font-weight:700">✅ उठाउनुहोस्</button>
+   <button id="ringReject" style="background:#c62828;color:#fff;border:0;border-radius:999px;padding:18px 34px;font-size:20px;font-weight:700">📵 काट्नुहोस्</button></div>
+  <div style="opacity:.75;font-size:13px;max-width:340px">वेबसाइट/एप खुला हुँदा मात्र कल बज्छ। बन्द भए सूचना आउँदैन।</div>`;
+ document.body.appendChild(el);applyLang();
+ unlockRingAudio();ringBeep();
+ if(navigator.vibrate)navigator.vibrate([400,200,400,200,400]);
+ ringTimer=setInterval(()=>{ringBeep();
+  if(navigator.vibrate)navigator.vibrate([400,200,400]);},2200);
+ // Caller gave up / invite went stale: stop after 60s.
+ setTimeout(()=>{if(ringConv&&ringConv.incomingCall.room===ic.room){
+  ringMarkSeen(ic.room);stopRinging();}},60000);
+ $("ringAccept").onclick=()=>{ringMarkSeen(ic.room);stopRinging();
+  joinCall(ic.type,ic.room);};
+ $("ringReject").onclick=async()=>{ringMarkSeen(ic.room);stopRinging();
+  try{await api(`/api/conversations/${c.id}/messages`,
+   {method:"POST",body:JSON.stringify({body:"📵 कल अस्वीकार गरियो।"})});
+   refreshConvBadge();}catch(e){}};}
+function checkIncomingCall(){
+ const c=convCache.find(x=>x.incomingCall&&
+  !ringSeen.has(x.incomingCall.room));
+ if(c)showRinging(c);
+ else if(ringConv&&!convCache.some(x=>x.incomingCall&&
+  x.incomingCall.room===ringConv.incomingCall.room))stopRinging();}
+// No push: poll fast (3s) while the page is open so an incoming call
+// rings like a phone; unread counts stay fresh too.
+let convSig="";
 async function refreshConvBadge(){
  try{const d=await api("/api/conversations");convCache=d.conversations;
   store.set("conv_count",convCache.length);updateUnreadDot();
-  if($("chatModal").classList.contains("open")&&!activeConv)openChatsSoft();
+  checkIncomingCall();
+  const sig=JSON.stringify(convCache.map(c=>[c.id,c.unreadCount,c.lastMessageAt]));
+  if(sig!==convSig){convSig=sig;
+   if($("chatModal").classList.contains("open")&&!activeConv)openChatsSoft();}
  }catch(e){}}
 let chatsRefreshing=false;
 async function openChatsSoft(){if(chatsRefreshing)return;chatsRefreshing=true;
  try{await openChats();}finally{chatsRefreshing=false;}}
-refreshConvBadge();setInterval(refreshConvBadge,15000);
+refreshConvBadge();setInterval(refreshConvBadge,3000);
 
 // ---- customer services ----
 const SERVICES=[
