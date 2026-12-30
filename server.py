@@ -91852,6 +91852,8 @@ footer{border-top:1px solid var(--line);margin-top:30px}
 <p>तरकारी · फलफूल · गाई–भैंसी · कुखुरा किनबेच</p></div>
 </section>
 
+<div class="bigrow" style="margin-top:14px"><button class="big sell" id="allAdsBtn" onclick="openAllAds()">📋 विज्ञापन हेर्ने — सबै विज्ञापन</button></div>
+
 <div class="trust" aria-label="मुख्य जानकारी">
 <div><span>🗺️</span>सबै ७७ जिल्ला</div>
 <div><span>🤝</span>किन्ने–बेच्ने सिधा सम्पर्क</div>
@@ -92001,10 +92003,22 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const neNum=v=>v==null?"—":String(v).replace(/\d/g,d=>"०१२३४५६७८९"[d]);
 const store={get(k,d){try{const v=localStorage.getItem("khb_"+k);return v==null?d:JSON.parse(v);}catch(e){return d;}},
  set(k,v){try{localStorage.setItem("khb_"+k,JSON.stringify(v));}catch(e){}}};
+// Non-blocking toast: no toast()/OK dialogs anywhere (user asked
+// 2026-12-31: too many OK taps). Message shows briefly, auto-hides.
+let toastTimer=null;
+function toast(msg){let el=document.getElementById("toast");
+ if(!el){el=document.createElement("div");el.id="toast";
+  el.style.cssText="position:fixed;left:50%;bottom:96px;transform:translateX(-50%);"+
+   "z-index:10000;background:#123d1e;color:#fff;padding:13px 20px;border-radius:999px;"+
+   "font-size:16px;font-weight:600;box-shadow:0 4px 18px rgba(0,0,0,.35);"+
+   "max-width:88vw;text-align:center;pointer-events:none";
+  document.body.appendChild(el);}
+ el.textContent=String(msg);el.style.display="block";
+ clearTimeout(toastTimer);toastTimer=setTimeout(()=>{el.style.display="none";},3200);}
 
 // ---- language: नेपाली (default) / English, remembered on this device ----
 let LANG=store.get("lang","ne");
-const I18N=[["तरकारी · फलफूल · गाई–भैंसी · कुखुरा किनबेच", "Vegetables · Fruits · Cows–Buffaloes · Chickens for sale"], ["सेटिङ नेपाली", "Settings English"], ["⚙️ सेटिङ", "⚙️ Settings"], ["सबै ७७ जिल्ला", "All 77 districts"], ["किन्ने–बेच्ने सिधा सम्पर्क", "Direct buyer–seller contact"], ["नमुना स्पष्ट चिन्हसहित", "Samples clearly marked"], ["मेरो Profile", "My Profile"], ["आफ्नो नाम र फोटो राख्नुहोस्", "Add your name and photo"], ["आजको मौसम र भाउ", "Today's weather and prices"], ["आजको मौसम", "Today's weather"], ["आजको रेट भाव", "Today's rates"], ["आजको बजार भाउ", "Today's market prices"], ["आफ्नो जिल्लाको आजको र ७ दिनको मौसम हेर्नुहोस्", "See today's and 7-day weather for your district"], ["सरकारी भाउ — हरेक दिन आफैँ अपडेट हुन्छ।", "Government prices — updated daily."], ["७ दिन →", "7 days →"], ["सबै →", "All →"], ["म बेच्छु", "I sell"], ["म किन्छु", "I buy"], ["फोटोबाट रोग", "Disease from photo"], ["रोग उपचार", "Disease treatment"], ["सहायता", "Help"], ["के किनबेच गर्ने? फोटो थिच्नुहोस्", "What to buy/sell? Tap a photo"], ["तरकारी पाउने", "Vegetables"], ["फलफूल पाउने", "Fruits"], ["गाई पाउने", "Cows"], ["भैंसी पाउने", "Buffaloes"], ["कुखुरा पाउने", "Chickens"], ["बाख्रा पाउने", "Goats"], ["अन्नबाली पाउने", "Grains"], ["बीउ पाउने", "Seeds"], ["मल पाउने", "Fertilizer"], ["औजार पाउने", "Tools"], ["ढुवानी पाउने", "Transport"], ["अन्य पाउने", "Other"], ["विज्ञापनहरू", "Listings"], ["बेच्ने र किन्ने सबै", "All sell & buy"], ["बेच्ने सामान", "Items for sale"], ["किन्न खोजेको", "Wanted to buy"], ["सबै वर्ग", "All categories"], ["सबै जिल्ला (७७)", "All districts (77)"], ["विज्ञापन ल्याउँदै…", "Loading listings…"], ["ग्राहक सुविधा — थिचेर खोल्नुहोस्", "Customer services — tap to open"], ["थप सुविधा — किसानका हिसाब र सूचना", "More services — farm calculators & alerts"], ["अरू जानकारी — फाइल थिच्नुहोस्, भित्र मात्र खुल्छ", "More information — tap a file to open"], ["मनपरेको सामान", "Favorites"], ["हिसाब किताब", "Accounts"], ["सहायता भिडियो", "Help videos"], ["ठगी गुनासो", "Fraud report"], ["भाउ सूचना", "Price alert"], ["ढुवानी हिसाब", "Transport calculator"], ["ऋण हिसाब", "Loan calculator"], ["दूध रेकर्ड", "Milk record"], ["पशु तौल अनुमान", "Animal weight estimate"], ["तौल नाप्ने तरिका", "How to weigh animals"], ["बीउ हिसाब", "Seed calculator"], ["बाली पात्रो reminder", "Crop calendar reminder"], ["विशेषज्ञलाई सोध्नुहोस्", "Ask an expert"], ["मौसम सचेतना", "Weather alert"], ["औषधि प्रयोग", "Medicine use"], ["तालिम", "Training"], ["बाख्रा र घाँस", "Goats & fodder"], ["गाई हेरचाह", "Cow care"], ["भैंसी हेरचाह", "Buffalo care"], ["बाख्रा हेरचाह", "Goat care"], ["कुखुरा हेरचाह", "Chicken care"], ["सुँगुर हेरचाह", "Pig care"], ["घोडा हेरचाह", "Horse care"], ["घाँस गाइड", "Fodder guide"], ["सरकारी भेटेरिनरी", "Government veterinary"], ["मल–बीउ", "Fertilizer–seed"], ["बाली पात्रो", "Crop calendar"], ["बीउ दर", "Seed rate"], ["माटो परीक्षण", "Soil testing"], ["बीमा", "Insurance"], ["सेवा र अनुदान", "Services & grants"], ["सचेतना", "Awareness"], ["बजार भाउ", "Market prices"], ["बजार ठाउँ", "Market places"], ["अनलाइन भुक्तानी", "Online payment"], ["मलको मात्रा", "Fertilizer amount"], ["Word फाइलहरू", "Word files"], ["गोपनीयता नीति", "Privacy policy"], ["नमुना चिन्ह भएका विज्ञापन उदाहरण मात्र हुन्, त्यसमा सम्पर्क नम्बर छैन।", "Listings marked Sample are examples only, with no contact number."], ["वर्गका फोटो: Unsplash", "Category photos: Unsplash"], ["यहाँ सर्च गर्नुहोस्...", "Search here..."], ["बोलेर खोज्नुहोस्", "Search by voice"], ["खोज्नुहोस्", "Search"], ["पछाडि", "Back"], ["गृहपृष्ठ", "Home"], ["कुराकानी", "Chats"], ["विज्ञापन", "Listings"], ["मेरा", "Mine"], ["आफ्नो विज्ञापन हाल्नुहोस्", "Post your listing"], ["तारा (*) भएका मात्र भरे पुग्छ। नाम/नम्बर प्रोफाइलबाट आफैँ भरिन्छ।", "Only starred (*) fields are required. Name/number fill from your profile."], ["बेच्ने कि किन्न खोजेको?", "Selling or buying?"], ["सामानको नाम *", "Item name *"], ["वर्ग *", "Category *"], ["जिल्ला *", "District *"], ["दररेट (रु.) *", "Rate (Rs.) *"], ["एकाइ *", "Unit *"], ["विवरण", "Description"], ["तपाईंको नाम *", "Your name *"], ["मोबाइल नम्बर *", "Mobile number *"], ["WhatsApp नम्बर (फरक भए मात्र)", "WhatsApp number (only if different)"], ["फोटो (क्यामेराबाट खिच्न पनि मिल्छ)", "Photo (camera works too)"], ["नाम र नम्बर विज्ञापनमा सबैले देख्छन्।", "Everyone sees your name and number on the listing."], ["विज्ञापन हाल्नुहोस्", "Post listing"], ["रद्द गर्नुहोस्", "Cancel"], ["बन्द गर्नुहोस्", "Close"], ["मेसेज लेख्नुहोस्…", "Write a message…"], ["पठाउनुहोस्", "Send"], ["भ्वाइस मेसेज रेकर्ड गर्नुहोस्", "Record a voice message"], ["🔴 रेकर्ड हुँदैछ…", "🔴 Recording…"], ["सेकेन्ड", "seconds"], ["⏹ रोक्नुहोस्", "⏹ Stop"], ["रद्द", "Cancel"], ["🎤 पठाउनुहोस्", "🎤 Send"], ["📞 भ्वाइस कल", "📞 Voice call"], ["🎥 भिडियो कल", "🎥 Video call"], ["कल अर्को पक्षले च्याटमा आएको निम्तोबाट जोडिएपछि चल्छ।", "The call starts when the other person joins from the chat invite."], ["एप बन्द भए सूचना आउँदैन (push notification अझै छैन)।", "No notification when the app is closed (no push yet)."], ["भाषा:", "Language:"], ["मेरो जिल्ला (मौसम र भाउका लागि)", "My district (for weather & prices)"], ["सुरक्षित गर्नुहोस्", "Save"], ["सेटिङ सुरक्षित भयो।", "Settings saved."], ["Profile सुरक्षित भयो।", "Profile saved."], ["तपाईंको नाम", "Your name"], ["मोबाइल नम्बर", "Mobile number"], ["जिल्ला", "District"], ["फोटो", "Photo"], ["नाम, फोटो र नम्बर यही फोन/ब्राउजरमा मात्र रहन्छ। विज्ञापन हाल्दा नाम र नम्बर आफैँ भरिन्छ।", "Name, photo and number stay on this phone/browser. They auto-fill when posting."], ["मेरा विज्ञापन", "My listings"], ["मेरा कुराकानी", "My chats"], ["मौसम ल्याउँदै…", "Loading weather…"], ["बजार भाउ ल्याउँदै…", "Loading prices…"], ["सबै ७७ जिल्लाको मौसम हरेक दिन आफैँ अपडेट हुन्छ।", "Weather for all 77 districts updates daily."], ["भाउ खोज्नुहोस्… जस्तै: गोलभेडा", "Search prices… e.g. tomato"], ["नमुना", "Sample"], ["रु.", "Rs."], ["किन्ने", "Buyer"], ["बेच्ने", "Seller"], ["तरकारी", "Vegetables"], ["फलफूल", "Fruits"], ["अन्न-दाल", "Grains & pulses"], ["बीउ", "Seeds"], ["पशुपन्छी", "Livestock"], ["मेसिन", "Machines"], ["ढुवानी", "Transport"], ["अन्य", "Other"], ["मल", "Fertilizer"], ["गाई", "Cow"], ["भैंसी", "Buffalo"], ["बाख्रा", "Goat"], ["कुखुरा", "Chicken"], ["सुँगुर", "Pig"], ["बँदेल", "Wild boar"], ["घोडा", "Horse"], ["मौसम", "Weather"], ["आजको", "Today's"], ["कुराकानीमा छ", "In discussion"], ["पक्का भयो", "Confirmed"], ["बाटोमा छ", "On the way"], ["पुग्यो", "Delivered"], ["रद्द भयो", "Cancelled"], ["👥 विज्ञापन हालेका ग्राहकहरू", "👥 Customers who posted listings"], ["विज्ञापन हालेका किसान/ग्राहकहरू यहाँ देखिन्छन्। नम्बर विज्ञापनमा दिएको भए मात्र देखिन्छ।", "Farmers/customers who posted listings appear here. A number shows only if given on the listing."], ["☎️ फोन कल", "☎️ Phone call"], ["🎤 भ्वाइस मेसेज", "🎤 Voice message"], ["😊 इमोजी", "😊 Emoji"], ["📞 कल गर्नुहोस्", "📞 Call"], ["💬 Message", "💬 Message"], ["📞 Audio call", "📞 Audio call"], ["🎥 Video call", "🎥 Video call"], ["नचले अर्को server बाट जोडिनुहोस्", "If it does not open, join via the other server"], ["📞 कल आइरहेको छ…", "📞 Incoming call…"], ["✅ उठाउनुहोस्", "✅ Accept"], ["📵 काट्नुहोस्", "📵 Reject"], ["वेबसाइट/एप खुला हुँदा मात्र कल बज्छ। बन्द भए सूचना आउँदैन।", "Calls ring only while the website/app is open. No alert when closed."], ["ग्राहक सूची ल्याउँदै…", "Loading customers…"]];
+const I18N=[["तरकारी · फलफूल · गाई–भैंसी · कुखुरा किनबेच", "Vegetables · Fruits · Cows–Buffaloes · Chickens for sale"], ["सेटिङ नेपाली", "Settings English"], ["⚙️ सेटिङ", "⚙️ Settings"], ["सबै ७७ जिल्ला", "All 77 districts"], ["किन्ने–बेच्ने सिधा सम्पर्क", "Direct buyer–seller contact"], ["नमुना स्पष्ट चिन्हसहित", "Samples clearly marked"], ["मेरो Profile", "My Profile"], ["आफ्नो नाम र फोटो राख्नुहोस्", "Add your name and photo"], ["आजको मौसम र भाउ", "Today's weather and prices"], ["आजको मौसम", "Today's weather"], ["आजको रेट भाव", "Today's rates"], ["आजको बजार भाउ", "Today's market prices"], ["आफ्नो जिल्लाको आजको र ७ दिनको मौसम हेर्नुहोस्", "See today's and 7-day weather for your district"], ["सरकारी भाउ — हरेक दिन आफैँ अपडेट हुन्छ।", "Government prices — updated daily."], ["७ दिन →", "7 days →"], ["सबै →", "All →"], ["म बेच्छु", "I sell"], ["म किन्छु", "I buy"], ["फोटोबाट रोग", "Disease from photo"], ["रोग उपचार", "Disease treatment"], ["सहायता", "Help"], ["के किनबेच गर्ने? फोटो थिच्नुहोस्", "What to buy/sell? Tap a photo"], ["तरकारी पाउने", "Vegetables"], ["फलफूल पाउने", "Fruits"], ["गाई पाउने", "Cows"], ["भैंसी पाउने", "Buffaloes"], ["कुखुरा पाउने", "Chickens"], ["बाख्रा पाउने", "Goats"], ["अन्नबाली पाउने", "Grains"], ["बीउ पाउने", "Seeds"], ["मल पाउने", "Fertilizer"], ["औजार पाउने", "Tools"], ["ढुवानी पाउने", "Transport"], ["अन्य पाउने", "Other"], ["विज्ञापनहरू", "Listings"], ["📋 विज्ञापन हेर्ने — सबै विज्ञापन", "📋 View listings — all listings"], ["विज्ञापन हेर्ने", "View listings"], ["बेच्ने र किन्ने सबै", "All sell & buy"], ["बेच्ने सामान", "Items for sale"], ["किन्न खोजेको", "Wanted to buy"], ["सबै वर्ग", "All categories"], ["सबै जिल्ला (७७)", "All districts (77)"], ["विज्ञापन ल्याउँदै…", "Loading listings…"], ["ग्राहक सुविधा — थिचेर खोल्नुहोस्", "Customer services — tap to open"], ["थप सुविधा — किसानका हिसाब र सूचना", "More services — farm calculators & alerts"], ["अरू जानकारी — फाइल थिच्नुहोस्, भित्र मात्र खुल्छ", "More information — tap a file to open"], ["मनपरेको सामान", "Favorites"], ["हिसाब किताब", "Accounts"], ["सहायता भिडियो", "Help videos"], ["ठगी गुनासो", "Fraud report"], ["भाउ सूचना", "Price alert"], ["ढुवानी हिसाब", "Transport calculator"], ["ऋण हिसाब", "Loan calculator"], ["दूध रेकर्ड", "Milk record"], ["पशु तौल अनुमान", "Animal weight estimate"], ["तौल नाप्ने तरिका", "How to weigh animals"], ["बीउ हिसाब", "Seed calculator"], ["बाली पात्रो reminder", "Crop calendar reminder"], ["विशेषज्ञलाई सोध्नुहोस्", "Ask an expert"], ["मौसम सचेतना", "Weather alert"], ["औषधि प्रयोग", "Medicine use"], ["तालिम", "Training"], ["बाख्रा र घाँस", "Goats & fodder"], ["गाई हेरचाह", "Cow care"], ["भैंसी हेरचाह", "Buffalo care"], ["बाख्रा हेरचाह", "Goat care"], ["कुखुरा हेरचाह", "Chicken care"], ["सुँगुर हेरचाह", "Pig care"], ["घोडा हेरचाह", "Horse care"], ["घाँस गाइड", "Fodder guide"], ["सरकारी भेटेरिनरी", "Government veterinary"], ["मल–बीउ", "Fertilizer–seed"], ["बाली पात्रो", "Crop calendar"], ["बीउ दर", "Seed rate"], ["माटो परीक्षण", "Soil testing"], ["बीमा", "Insurance"], ["सेवा र अनुदान", "Services & grants"], ["सचेतना", "Awareness"], ["बजार भाउ", "Market prices"], ["बजार ठाउँ", "Market places"], ["अनलाइन भुक्तानी", "Online payment"], ["मलको मात्रा", "Fertilizer amount"], ["Word फाइलहरू", "Word files"], ["गोपनीयता नीति", "Privacy policy"], ["नमुना चिन्ह भएका विज्ञापन उदाहरण मात्र हुन्, त्यसमा सम्पर्क नम्बर छैन।", "Listings marked Sample are examples only, with no contact number."], ["वर्गका फोटो: Unsplash", "Category photos: Unsplash"], ["यहाँ सर्च गर्नुहोस्...", "Search here..."], ["बोलेर खोज्नुहोस्", "Search by voice"], ["खोज्नुहोस्", "Search"], ["पछाडि", "Back"], ["गृहपृष्ठ", "Home"], ["कुराकानी", "Chats"], ["विज्ञापन", "Listings"], ["मेरा", "Mine"], ["आफ्नो विज्ञापन हाल्नुहोस्", "Post your listing"], ["तारा (*) भएका मात्र भरे पुग्छ। नाम/नम्बर प्रोफाइलबाट आफैँ भरिन्छ।", "Only starred (*) fields are required. Name/number fill from your profile."], ["बेच्ने कि किन्न खोजेको?", "Selling or buying?"], ["सामानको नाम *", "Item name *"], ["वर्ग *", "Category *"], ["जिल्ला *", "District *"], ["दररेट (रु.) *", "Rate (Rs.) *"], ["एकाइ *", "Unit *"], ["विवरण", "Description"], ["तपाईंको नाम *", "Your name *"], ["मोबाइल नम्बर *", "Mobile number *"], ["WhatsApp नम्बर (फरक भए मात्र)", "WhatsApp number (only if different)"], ["फोटो (क्यामेराबाट खिच्न पनि मिल्छ)", "Photo (camera works too)"], ["नाम र नम्बर विज्ञापनमा सबैले देख्छन्।", "Everyone sees your name and number on the listing."], ["विज्ञापन हाल्नुहोस्", "Post listing"], ["रद्द गर्नुहोस्", "Cancel"], ["बन्द गर्नुहोस्", "Close"], ["मेसेज लेख्नुहोस्…", "Write a message…"], ["पठाउनुहोस्", "Send"], ["भ्वाइस मेसेज रेकर्ड गर्नुहोस्", "Record a voice message"], ["🔴 रेकर्ड हुँदैछ…", "🔴 Recording…"], ["सेकेन्ड", "seconds"], ["⏹ रोक्नुहोस्", "⏹ Stop"], ["रद्द", "Cancel"], ["🎤 पठाउनुहोस्", "🎤 Send"], ["📞 भ्वाइस कल", "📞 Voice call"], ["🎥 भिडियो कल", "🎥 Video call"], ["कल अर्को पक्षले च्याटमा आएको निम्तोबाट जोडिएपछि चल्छ।", "The call starts when the other person joins from the chat invite."], ["एप बन्द भए सूचना आउँदैन (push notification अझै छैन)।", "No notification when the app is closed (no push yet)."], ["भाषा:", "Language:"], ["मेरो जिल्ला (मौसम र भाउका लागि)", "My district (for weather & prices)"], ["सुरक्षित गर्नुहोस्", "Save"], ["सेटिङ सुरक्षित भयो।", "Settings saved."], ["Profile सुरक्षित भयो।", "Profile saved."], ["तपाईंको नाम", "Your name"], ["मोबाइल नम्बर", "Mobile number"], ["जिल्ला", "District"], ["फोटो", "Photo"], ["नाम, फोटो र नम्बर यही फोन/ब्राउजरमा मात्र रहन्छ। विज्ञापन हाल्दा नाम र नम्बर आफैँ भरिन्छ।", "Name, photo and number stay on this phone/browser. They auto-fill when posting."], ["मेरा विज्ञापन", "My listings"], ["मेरा कुराकानी", "My chats"], ["मौसम ल्याउँदै…", "Loading weather…"], ["बजार भाउ ल्याउँदै…", "Loading prices…"], ["सबै ७७ जिल्लाको मौसम हरेक दिन आफैँ अपडेट हुन्छ।", "Weather for all 77 districts updates daily."], ["भाउ खोज्नुहोस्… जस्तै: गोलभेडा", "Search prices… e.g. tomato"], ["नमुना", "Sample"], ["रु.", "Rs."], ["किन्ने", "Buyer"], ["बेच्ने", "Seller"], ["तरकारी", "Vegetables"], ["फलफूल", "Fruits"], ["अन्न-दाल", "Grains & pulses"], ["बीउ", "Seeds"], ["पशुपन्छी", "Livestock"], ["मेसिन", "Machines"], ["ढुवानी", "Transport"], ["अन्य", "Other"], ["मल", "Fertilizer"], ["गाई", "Cow"], ["भैंसी", "Buffalo"], ["बाख्रा", "Goat"], ["कुखुरा", "Chicken"], ["सुँगुर", "Pig"], ["बँदेल", "Wild boar"], ["घोडा", "Horse"], ["मौसम", "Weather"], ["आजको", "Today's"], ["कुराकानीमा छ", "In discussion"], ["पक्का भयो", "Confirmed"], ["बाटोमा छ", "On the way"], ["पुग्यो", "Delivered"], ["रद्द भयो", "Cancelled"], ["👥 विज्ञापन हालेका ग्राहकहरू", "👥 Customers who posted listings"], ["विज्ञापन हालेका किसान/ग्राहकहरू यहाँ देखिन्छन्। नम्बर विज्ञापनमा दिएको भए मात्र देखिन्छ।", "Farmers/customers who posted listings appear here. A number shows only if given on the listing."], ["☎️ फोन कल", "☎️ Phone call"], ["🎤 भ्वाइस मेसेज", "🎤 Voice message"], ["😊 इमोजी", "😊 Emoji"], ["📞 कल गर्नुहोस्", "📞 Call"], ["💬 Message", "💬 Message"], ["📞 Audio call", "📞 Audio call"], ["🎥 Video call", "🎥 Video call"], ["नचले अर्को server बाट जोडिनुहोस्", "If it does not open, join via the other server"], ["📞 कल आइरहेको छ…", "📞 Incoming call…"], ["✅ उठाउनुहोस्", "✅ Accept"], ["📵 काट्नुहोस्", "📵 Reject"], ["वेबसाइट/एप खुला हुँदा मात्र कल बज्छ। बन्द भए सूचना आउँदैन।", "Calls ring only while the website/app is open. No alert when closed."], ["ग्राहक सूची ल्याउँदै…", "Loading customers…"]];
 function trText(s){if(LANG!=="en"||!s)return s;let out=String(s);
  for(const pair of I18N)out=out.split(pair[0]).join(pair[1]);
  return out.replace(/[०-९]/g,d=>"०१२३४५६७८९".indexOf(d));}
@@ -92138,7 +92152,7 @@ function openProfile(){
   store.set("district",$("profDistrict").value);$("wxDistrict").value=$("profDistrict").value;
   const f=$("profPhoto").files[0];
   if(f){const b64=await photoBase64(f,400);if(b64)store.set("photo","data:image/jpeg;base64,"+b64);}
-  renderProfile();loadWeather();loadRates();alert("Profile सुरक्षित भयो।");closeModal("pageModal");};
+  renderProfile();loadWeather();loadRates();toast("Profile सुरक्षित भयो।");closeModal("pageModal");};
  $("myAdsBtn").onclick=openMyAds;$("myChatsBtn2").onclick=()=>openChats();
 }
 $("profileCard").onclick=openProfile;
@@ -92154,7 +92168,7 @@ document.addEventListener("click",e=>{if(e.target.id==="langToggle"){
  LANG=LANG==="en"?"ne":"en";store.set("lang",LANG);location.reload();}});
 document.addEventListener("click",e=>{if(e.target.id==="setSave"){
  store.set("district",$("setDistrict").value);$("wxDistrict").value=$("setDistrict").value;
- loadWeather();loadRates();closeModal("pageModal");alert("सेटिङ सुरक्षित भयो।");}});
+ loadWeather();loadRates();closeModal("pageModal");toast("सेटिङ सुरक्षित भयो।");}});
 
 // ---- weather (7 days) + rates ----
 async function loadWeather(){
@@ -92203,6 +92217,9 @@ async function loadRates(){
 }
 $("rateQ").addEventListener("input",renderRates);
 $("wxDistrict").addEventListener("change",()=>{loadWeather();loadRates();});
+function openAllAds(){$("type").value="";$("category").value="";
+ $("district").value="";$("q").value="";load();
+ $("listingsTitle").scrollIntoView({behavior:"smooth"});}
 function togglePanel(id){pushNav("panel:"+id);const p=$(id);p.hidden=!p.hidden;
  if(!p.hidden)p.scrollIntoView({behavior:"smooth"});}
 $("wxCard").onclick=()=>togglePanel("weatherPanel");
@@ -92416,11 +92433,11 @@ $("searchBtn").onclick=()=>{pushNav("search:"+$("q").value);load();$("listingsTi
 $("q").addEventListener("keydown",e=>{if(e.key==="Enter")$("searchBtn").click();});
 $("voiceBtn").onclick=()=>{
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!SR){alert("यो ब्राउजरमा बोलेर खोज्ने सुविधा छैन। कृपया लेखेर खोज्नुहोस्।");$("q").focus();return;}
+ if(!SR){toast("यो ब्राउजरमा बोलेर खोज्ने सुविधा छैन। कृपया लेखेर खोज्नुहोस्।");$("q").focus();return;}
  const rec=new SR();rec.lang="ne-NP";rec.interimResults=false;
  $("voiceBtn").textContent="🎙️ सुन्दै छु… बोल्नुहोस्";
  rec.onresult=e=>{$("q").value=e.results[0][0].transcript;$("searchBtn").click();};
- rec.onerror=()=>alert("आवाज बुझिएन, फेरि प्रयास गर्नुहोस् वा लेखेर खोज्नुहोस्।");
+ rec.onerror=()=>toast("आवाज बुझिएन, फेरि प्रयास गर्नुहोस् वा लेखेर खोज्नुहोस्।");
  rec.onend=()=>$("voiceBtn").textContent="🎙️ बोलेर खोज्नुहोस्";
  try{rec.start();}catch(e){$("voiceBtn").textContent="🎙️ बोलेर खोज्नुहोस्";}};
 
@@ -92446,15 +92463,15 @@ function showDetail(i){pushNav("detail:"+i);
  $("detailModal").classList.add("open");
 }
 async function reportListing(id){
- const reason=prompt("रिपोर्ट गर्ने कारण लेख्नुहोस्:");if(reason===null)return;
+ const reason="रिपोर्ट";
  try{await api(`/api/listings/${id}/report`,{method:"POST",body:JSON.stringify({reason})});
-  alert("रिपोर्ट पठाइयो। धन्यवाद।");}catch(e){alert(e.message);}}
+  toast("रिपोर्ट पठाइयो। धन्यवाद।");}catch(e){toast(e.message);}}
 function addOrder(i){const l=listings[i];const orders=store.get("orders",[]);
  orders.unshift({id:Date.now(),title:l.title,price:l.price,unit:l.unit,
   district:l.district,seller:l.sellerName||"",mobile:l.mobile||"",
   status:"कुराकानीमा छ",date:new Date().toLocaleDateString("ne-NP")});
  store.set("orders",orders);renderProfile();
- alert("Order राखियो। बेच्नेसँग च्याट/फोनमा कुरा गरेर पक्का गर्नुहोस्।");}
+ toast("Order राखियो। बेच्नेसँग च्याट/फोनमा कुरा गरेर पक्का गर्नुहोस्।");}
 
 // ---- post listing ----
 function openPost(type){pushNav("post:"+type);$("pType").value=type;
@@ -92485,7 +92502,7 @@ $("pSubmit").onclick=async()=>{
   if(d.listing&&d.ownerToken){const t=ownerTokens();t[d.listing.id]=d.ownerToken;
    store.set("owner_tokens",t);}
   store.set("name",body.sellerName);store.set("mobile",body.mobile);
-  renderProfile();closeModal("postModal");alert("विज्ञापन हालियो! धन्यवाद।");load();
+  renderProfile();closeModal("postModal");toast("विज्ञापन हालियो! धन्यवाद।");load();
  }catch(e){$("pError").textContent=e.message;}};
 async function openMyAds(){
  const mine=Object.keys(ownerTokens());
@@ -92505,18 +92522,18 @@ async function deleteMyAd(id){
   const d=await r.json();if(!r.ok)throw new Error(d.error||"हटाउन सकिएन");
   const t=ownerTokens();delete t[id];store.set("owner_tokens",t);
   renderProfile();openMyAds();load();
- }catch(e){alert(e.message);}}
+ }catch(e){toast(e.message);}}
 
 // ---- chat + calls ----
 let activeConv=null,chatTimer=null,lastMsgId=0,myRole="buyer",convCache=[];
 async function startChat(listingId){
- let name=store.get("name","");
- if(!name){name=(prompt("तपाईंको नाम लेख्नुहोस् (अर्को पक्षले देख्ने नाम):")||"").trim();
-  if(!name)return false;store.set("name",name);renderProfile();}
+ // No name prompt before chat/call (extra step removed): use the
+ // profile name, or a plain default the user can change in Profile.
+ let name=(store.get("name","")||"").trim()||"ग्राहक";
  try{const d=await api(`/api/listings/${listingId}/conversations`,
    {method:"POST",body:JSON.stringify({buyerName:name})});
   openConversation(d.conversation);return true;
- }catch(e){alert(e.message);return false;}}
+ }catch(e){toast(e.message);return false;}}
 // Seller-card buttons: open chat about that seller's listing; audio/video
 // then start the call invite in that chat (tab pre-opened inside the tap
 // so mobile popup blockers do not stop it).
@@ -92585,7 +92602,7 @@ $("chatSend").onclick=async()=>{
  try{await api(`/api/conversations/${activeConv.id}/messages`,
    {method:"POST",body:JSON.stringify({body})});
   $("chatInput").value="";pollMsgs();
- }catch(e){alert(e.message);}};
+ }catch(e){toast(e.message);}};
 // ---- voice messages (record -> preview -> send; auth'd playback) ----
 let voiceRec=null,voiceChunks=[],voiceStream=null,voiceStart=0,voiceTick=null,voiceBlob=null,voiceMime="";
 function voiceCleanup(){clearInterval(voiceTick);voiceTick=null;
@@ -92594,9 +92611,9 @@ function voiceCleanup(){clearInterval(voiceTick);voiceTick=null;
 $("voiceRecBtn").onclick=async()=>{
  if(!activeConv||voiceRec)return;
  if(!navigator.mediaDevices||!window.MediaRecorder){
-  alert("यो ब्राउजरमा भ्वाइस मेसेज रेकर्ड मिल्दैन। मेसेज लेख्नुहोस् वा कल गर्नुहोस्।");return;}
+  toast("यो ब्राउजरमा भ्वाइस मेसेज रेकर्ड मिल्दैन। मेसेज लेख्नुहोस् वा कल गर्नुहोस्।");return;}
  try{voiceStream=await navigator.mediaDevices.getUserMedia({audio:true});}
- catch(e){alert("माइक अनुमति दिनुहोस्, तब मात्र भ्वाइस मेसेज रेकर्ड हुन्छ।");return;}
+ catch(e){toast("माइक अनुमति दिनुहोस्, तब मात्र भ्वाइस मेसेज रेकर्ड हुन्छ।");return;}
  voiceMime=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"]
   .find(t=>MediaRecorder.isTypeSupported(t))||"";
  voiceChunks=[];voiceBlob=null;$("voicePreview").style.display="none";
@@ -92620,7 +92637,7 @@ $("voiceCancelBtn").onclick=()=>{voiceChunks=[];if(voiceRec)voiceRec.stop();voic
 $("voiceDropBtn").onclick=()=>{voiceBlob=null;$("voicePreview").style.display="none";};
 $("voiceSendBtn").onclick=async()=>{
  if(!voiceBlob||!activeConv)return;
- if(voiceBlob.size>2*1024*1024){alert("भ्वाइस मेसेज धेरै ठूलो छ, छोटो रेकर्ड गर्नुहोस्।");return;}
+ if(voiceBlob.size>2*1024*1024){toast("भ्वाइस मेसेज धेरै ठूलो छ, छोटो रेकर्ड गर्नुहोस्।");return;}
  const btn=$("voiceSendBtn");btn.disabled=true;btn.textContent="पठाउँदै…";
  try{const b64=await new Promise((res,rej)=>{const r=new FileReader();
    r.onload=()=>res(String(r.result));r.onerror=rej;r.readAsDataURL(voiceBlob);});
@@ -92628,7 +92645,7 @@ $("voiceSendBtn").onclick=async()=>{
    {method:"POST",body:JSON.stringify({audio:b64,
      durationMs:Math.min(120000,Math.max(1,voiceBlob._dur||1000))})});
   voiceBlob=null;$("voicePreview").style.display="none";pollMsgs();
- }catch(e){alert(e.message);}
+ }catch(e){toast(e.message);}
  btn.disabled=false;btn.textContent="🎤 पठाउनुहोस्";};
 async function playVoice(btn,url){
  if(btn._audio){if(btn._audio.paused){btn._audio.play();btn.textContent="⏸ रोक्नुहोस्";}
@@ -92639,7 +92656,7 @@ async function playVoice(btn,url){
   const blob=await r.blob();const a=new Audio(URL.createObjectURL(blob));
   btn._audio=a;a.onended=()=>{btn.textContent="▶ सुन्नुहोस्";};
   await a.play();btn.textContent="⏸ रोक्नुहोस्";
- }catch(e){alert(e.message);btn.textContent="▶ सुन्नुहोस्";}
+ }catch(e){toast(e.message);btn.textContent="▶ सुन्नुहोस्";}
  btn.disabled=false;}
 // Call hosts: primary first. meet.jit.si returned 502 and
 // meet.ffmuc.net redirected the user to its wiki (2026-12-30/31), so
@@ -92654,37 +92671,14 @@ function callUrl(type,room,host){
  const videoMuted=type==="video"?"false":"true";
  return `https://${host||CALL_HOSTS[0]}/${room}#config.prejoinPageEnabled=false`+
   `&config.startWithVideoMuted=${videoMuted}&config.startWithAudioMuted=false`+
-  `&config.disableDeepLinking=true&userInfo.displayName=%22${name}%22`;}
+  `&config.disableDeepLinking=true&config.requireDisplayName=false&config.enableLobbyChat=false&config.hideLobbyButton=true&config.disableInviteFunctions=true&userInfo.displayName=%22${name}%22`;}
 function openCallTab(win,type,room){
+ // Direct: go straight into the call room, no intermediate
+ // "joining" page and no extra tap. Fallback host button stays
+ // on the chat invite if the primary host ever fails.
  const primary=callUrl(type,room,CALL_HOSTS[0]);
- const fallback=callUrl(type,room,CALL_HOSTS[1]);
  if(!win||win.closed){location.href=primary;return;}
- // Probe the primary host's config.js (a 502 makes the script fail to
- // load); go to the fallback room automatically if it does not answer
- // within 5 seconds. Manual buttons for both hosts are shown too.
- const page="<!doctype html><html lang='ne'><head><meta charset='utf-8'>"+
-  "<meta name='viewport' content='width=device-width,initial-scale=1'>"+
-  "<title>कल जोडिँदै छ…</title></head>"+
-  "<body style='font-family:sans-serif;text-align:center;padding:40px 20px'>"+
-  "<h2>📞 कल जोडिँदै छ…</h2>"+
-  "<p>केही बेर पर्खनुहोस्। नखुले तलको बटन थिच्नुहोस्।</p>"+
-  "<p><a href="+JSON.stringify(primary)+
-  " style='display:inline-block;background:#2e7d32;color:#fff;"+
-  "padding:14px 22px;border-radius:10px;text-decoration:none;font-size:18px'>"+
-  "कलमा जोडिनुहोस्</a></p>"+
-  "<p><a href="+JSON.stringify(fallback)+
-  " style='display:inline-block;background:#1565c0;color:#fff;"+
-  "padding:14px 22px;border-radius:10px;text-decoration:none;font-size:18px'>"+
-  "नचले अर्को server बाट जोडिनुहोस्</a></p>"+
-  "<script>var done=false;function go(u){if(!done){done=true;location.href=u;}}"+
-  "var t=setTimeout(function(){go("+JSON.stringify(fallback)+");},5000);"+
-  "var sc=document.createElement('script');"+
-  "sc.src='https://"+CALL_HOSTS[0]+"/config.js?ts='+Date.now();"+
-  "sc.onload=function(){clearTimeout(t);go("+JSON.stringify(primary)+");};"+
-  "sc.onerror=function(){clearTimeout(t);go("+JSON.stringify(fallback)+");};"+
-  "document.head.appendChild(sc);<\/script></body></html>";
- try{win.document.open();win.document.write(page);win.document.close();}
- catch(e){win.location.href=primary;}}
+ try{win.location.href=primary;}catch(e){location.href=primary;}}
 async function startCall(type,preWin){
  if(!activeConv){if(preWin&&!preWin.closed)preWin.close();return;}
  // Open the tab NOW, inside the tap: mobile browsers block
@@ -92695,7 +92689,7 @@ async function startCall(type,preWin){
    {method:"POST",body:JSON.stringify({type})});
   pollMsgs();
   openCallTab(win,type,d.room);
- }catch(e){if(win&&!win.closed)win.close();alert(e.message);}}
+ }catch(e){if(win&&!win.closed)win.close();toast(e.message);}}
 function joinCall(type,room,host){
  if(host){const w=window.open(callUrl(type,room,host),"_blank");
   if(!w)location.href=callUrl(type,room,host);return;}
@@ -92703,7 +92697,7 @@ function joinCall(type,room,host){
 $("voiceCallBtn").onclick=()=>startCall("voice");
 $("voiceMsgBtn").onclick=()=>$("voiceRecBtn").click();
 $("phoneCallBtn").onclick=e=>{if(!$("phoneCallBtn").getAttribute("href")){
- e.preventDefault();alert("अर्को पक्षको फोन नम्बर छैन। भ्वाइस कल वा भिडियो कल गर्नुहोस्।");}};
+ e.preventDefault();toast("अर्को पक्षको फोन नम्बर छैन। भ्वाइस कल वा भिडियो कल गर्नुहोस्।");}};
 const EMOJIS=["😀","😂","😊","😍","🙏","👍","👎","❤️","🎉","🌾","🥬","🍎","🐄","🐃","🐐","🐔","🚜","💰","📦","🚚","☀️","🌧️","⏰","📍","✅","❌","🤔","😢","🔥","⭐"];
 $("emojiPanel").innerHTML=EMOJIS.map(e=>`<button type="button" data-emoji="${e}" aria-label="इमोजी ${e}">${e}</button>`).join("");
 $("emojiBtn").onclick=()=>$("emojiPanel").classList.toggle("open");
@@ -92736,7 +92730,7 @@ async function loadSellers(){
 loadSellers();
 $("dialBtn").onclick=()=>{const raw=$("dialNumber").value.replace(/[०-९]/g,d=>"०१२३४५६७८९".indexOf(d));
  const digits=raw.replace(/\D/g,"");
- if(digits.length<7||digits.length>15){alert("सही फोन नम्बर हान्नुहोस् (जस्तै 98XXXXXXXX)।");$("dialNumber").focus();return;}
+ if(digits.length<7||digits.length>15){toast("सही फोन नम्बर हान्नुहोस् (जस्तै 98XXXXXXXX)।");$("dialNumber").focus();return;}
  const full=digits.startsWith("977")?digits:(digits.length===10?"977"+digits:digits);
  location.href="tel:+"+full;};
 // ---- incoming-call ringing (page OPEN only; closed = no push) ----
@@ -92867,34 +92861,56 @@ function openFavorites(){
   <button class="btn secondary" onclick="toggleFav('${esc(l.id)}');openFavorites()">हटाउनुहोस्</button></div>`).join("")
   :'<p>मनपरेको सामान छैन। विज्ञापनमा 🤍 थिचेर राख्नुहोस्।</p>');}
 function openCalc(){
- openPage("हिसाब किताब — नाफा/खर्च",`
+ openPage("हिसाब किताब — किनेको, बेचेको, फाइदा/नोक्सान",`
+ <div class="notice">सामान किन्दा, बेच्दा र खर्च हुँदा यहाँ टिप्नुहोस्।
+ तल <strong>कुल किनेको, कुल बेचेको, कुल खर्च र फाइदा/नोक्सान</strong>
+ आफैँ देखिन्छ। हिसाब यही फोन/ब्राउजरमा मात्र रहन्छ।</div>
+ <div id="ledgerTotals"></div>
+ <label>के हो?</label><select id="lKind">
+  <option value="किनेँ">🛒 किनेँ (किनेको सामान)</option>
+  <option value="बेचेँ">💰 बेचेँ (बेचेको सामान)</option>
+  <option value="खर्च">🧾 खर्च (मल, ढुवानी, मजदुरी…)</option></select>
+ <label>सामान/खर्चको नाम</label><input id="lName" placeholder="जस्तै: गोलभेँडा">
+ <label>परिमाण (छ भने, जस्तै १० के.जी.)</label><input id="lQty" placeholder="जस्तै: १० के.जी.">
+ <label>कुल रकम (रु.)</label><input id="lAmt" type="number" inputmode="numeric">
+ <div class="row"><button class="btn" id="lAdd">हिसाबमा थप्नुहोस्</button></div>
+ <h3>मेरो हिसाब</h3><div id="ledger"></div>
+ <h3>छिटो हिसाब (दररेटबाट)</h3>
  <label>बेच्ने दररेट (रु. प्रति एकाइ)</label><input id="cRate" type="number" inputmode="numeric">
  <label>परिमाण (एकाइ)</label><input id="cQty" type="number" inputmode="numeric">
- <label>कुल खर्च (रु.) — बीउ, मल, मजदुरी, ढुवानी सबै</label><input id="cCost" type="number" inputmode="numeric">
- <div class="row"><button class="btn" id="cGo">हिसाब गर्नुहोस्</button></div>
- <div id="cOut"></div>
- <h3>खर्चको टिपोट</h3><div id="ledger"></div>
- <label>खर्चको नाम</label><input id="lName" placeholder="जस्तै: मल">
- <label>रकम (रु.)</label><input id="lAmt" type="number" inputmode="numeric">
- <div class="row"><button class="btn secondary" id="lAdd">खर्च थप्नुहोस्</button></div>`);
- const renderLedger=()=>{const rows=store.get("ledger",[]);
-  const total=rows.reduce((s,r)=>s+r.amt,0);
-  $("ledger").innerHTML=(rows.length?rows.map((r,i)=>
-   `<div class="kv"><span>${esc(r.name)} <span class="muted">${esc(r.date)}</span></span>
+ <label>कुल खर्च (रु.)</label><input id="cCost" type="number" inputmode="numeric">
+ <div class="row"><button class="btn secondary" id="cGo">हिसाब गर्नुहोस्</button></div>
+ <div id="cOut"></div>`);
+ const renderLedger=()=>{const rows=store.get("ledger",[])
+   .map(r=>({kind:r.kind||"खर्च",name:r.name,qty:r.qty||"",amt:+r.amt||0,date:r.date||""}));
+  const sum=k=>rows.filter(r=>r.kind===k).reduce((a,r)=>a+r.amt,0);
+  const bought=sum("किनेँ"),sold=sum("बेचेँ"),expense=sum("खर्च");
+  const profit=sold-bought-expense;
+  $("ledgerTotals").innerHTML=`<div class="notice">
+   🛒 कुल किनेको: <strong>रु. ${neNum(bought)}</strong><br>
+   💰 कुल बेचेको: <strong>रु. ${neNum(sold)}</strong><br>
+   🧾 कुल खर्च: <strong>रु. ${neNum(expense)}</strong><br>
+   ${profit>=0?"✅ फाइदा":"❌ नोक्सान"}: <strong>रु. ${neNum(Math.abs(profit))}</strong>
+   <br><span class="muted">फाइदा = बेचेको − किनेको − खर्च</span></div>`;
+  $("ledger").innerHTML=rows.length?rows.map((r,i)=>
+   `<div class="kv"><span><strong>${esc(r.kind)}</strong> ${esc(r.name)}
+    ${r.qty?esc(r.qty):""}<br><span class="muted">${esc(r.date)}</span></span>
     <span>रु. ${neNum(r.amt)} <button class="btn danger" onclick="delLedger(${i})">✕</button></span></div>`).join("")
-   :'<p class="muted">खर्च टिपिएको छैन।</p>')+
-   `<div class="kv"><strong>कुल खर्च</strong><strong>रु. ${neNum(total)}</strong></div>`;};
+   :'<p class="muted">अहिलेसम्म हिसाब टिपिएको छैन। माथि किनेँ/बेचेँ/खर्च छानेर थप्नुहोस्।</p>';};
  window._renderLedger=renderLedger;renderLedger();
+ $("lAdd").onclick=()=>{const name=$("lName").value.trim(),amt=+$("lAmt").value||0;
+  if(!name||!amt)return toast("नाम र रकम लेख्नुहोस्।");
+  const rows=store.get("ledger",[]);
+  rows.unshift({kind:$("lKind").value,name,qty:$("lQty").value.trim(),amt,
+   date:new Date().toLocaleDateString("ne-NP")});
+  store.set("ledger",rows);$("lName").value="";$("lQty").value="";$("lAmt").value="";
+  renderLedger();toast("हिसाबमा थपियो।");};
  $("cGo").onclick=()=>{const rate=+$("cRate").value||0,qty=+$("cQty").value||0,cost=+$("cCost").value||0;
   const income=rate*qty,profit=income-cost;
   $("cOut").innerHTML=`<div class="notice">आम्दानी: <strong>रु. ${neNum(income)}</strong><br>
    खर्च: रु. ${neNum(cost)}<br>${profit>=0?"नाफा":"घाटा"}:
    <strong>रु. ${neNum(Math.abs(profit))}</strong>
-   ${qty?`<br><span class="muted">प्रति एकाइ खर्च रु. ${neNum(Math.round(cost/qty))} — योभन्दा कममा नबेच्नुहोस्।</span>`:""}</div>`;};
- $("lAdd").onclick=()=>{const name=$("lName").value.trim(),amt=+$("lAmt").value||0;
-  if(!name||!amt)return alert("खर्चको नाम र रकम लेख्नुहोस्।");
-  const rows=store.get("ledger",[]);rows.unshift({name,amt,date:new Date().toLocaleDateString("ne-NP")});
-  store.set("ledger",rows);renderLedger();};}
+   ${qty?`<br><span class="muted">प्रति एकाइ खर्च रु. ${neNum(Math.round(cost/qty))} — योभन्दा कममा नबेच्नुहोस्।</span>`:""}</div>`;};}
 function delLedger(i){const rows=store.get("ledger",[]);rows.splice(i,1);
  store.set("ledger",rows);window._renderLedger&&window._renderLedger();}
 // ---- रोग उपचार + फोटोबाट रोग (लक्षण-आधारित सहयोग, AI निदान होइन) ----
@@ -92909,11 +92925,11 @@ function diseaseCard(d,score){
  <p><strong>लक्षण/समस्या:</strong> ${esc(d.signs)}</p>
  <p><strong>कारण:</strong> ${esc(d.cause)}</p>
  <p><strong>रोकथाम:</strong> ${esc(d.prevent)}</p>
- <p><strong>प्राथमिक उपचार/उपचार:</strong> ${esc(d.treat)}</p>
+ <p class="notice">🩹 <strong>प्राथमिक उपचार:</strong> ${esc(d.treat)}</p>
  <p><strong>औषधि:</strong> ${esc(d.medicine)}</p>
  <p class="notice">⚠️ ${esc(d.expert)}</p></div>`;}
 function openDiseaseGuide(){
- openPage("रोग उपचार — सबै रोग र उपचार",`
+ openPage("रोग उपचार — फोटो, रोगको नाम र प्राथमिक उपचार",`
  <div class="notice">बाली/जनावर छान्नुहोस्, त्यसका रोगहरू खुल्छन्। हरेकमा लक्षण,
  कारण, रोकथाम र उपचार छ। औषधि प्रयोग गर्नुअघि लेबल पढ्नुहोस् र कृषि
  प्राविधिक/भेटेरिनरीसँग सल्लाह लिनुहोस्।</div>
@@ -92964,13 +92980,13 @@ function openDisease(){
  $("dUpload").onchange=()=>onDiseasePhoto($("dUpload"));
  const runDisease=()=>{
   const picked=[...document.querySelectorAll("#dSyms input:checked")].map(i=>i.value);
-  if(!picked.length){alert("कम्तीमा एउटा लक्षण छान्नुहोस्।");return;}
+  if(!picked.length){toast("कम्तीमा एउटा लक्षण छान्नुहोस्।");return;}
   const ranked=DISEASES.filter(d=>d.host===host).map(d=>{
    const hit=d.tags.filter(t=>picked.includes(t)).length;
    return {d,score:hit?Math.round(100*hit/Math.max(d.tags.length,picked.length)):0};})
    .filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3);
   $("dOut").innerHTML=ranked.length?
-   `<h3>सम्भावित रोगहरू (${esc(host)})</h3>`+
+   `<h3>फोटो र लक्षणबाट सम्भावित रोगहरू (${esc(host)}) — नाम, फोटो र प्राथमिक उपचार</h3>`+
    ranked.map(x=>diseaseCard(x.d,x.score)).join("")+
    `<div class="row"><button class="btn secondary" onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`
    :`<div class="notice">छानेका लक्षणसँग मिल्ने रोग भेटिएन। लक्षण फेरि जाँच्नुहोस्,
@@ -92998,11 +93014,11 @@ function openFraud(){
  <div class="notice">सावधानी: सामान नपाई अग्रिम पैसा नपठाउनुहोस्। ठगी भए प्रहरीको
  <a href="https://cyberbureau.nepalpolice.gov.np/" target="_blank" rel="noopener">साइबर ब्युरो</a>मा पनि उजुरी गर्नुहोस्।</div>`);
  $("fSend").onclick=async()=>{
-  const body=$("fBody").value.trim();if(body.length<5)return alert("के भयो, लेख्नुहोस्।");
+  const body=$("fBody").value.trim();if(body.length<5)return toast("के भयो, लेख्नुहोस्।");
   try{await api("/api/fraud-reports",{method:"POST",body:JSON.stringify({
     name:$("fName").value.trim(),mobile:$("fMobile").value.trim(),body})});
-   alert("गुनासो पठाइयो। धन्यवाद।");closeModal("pageModal");
-  }catch(e){alert(e.message);}};}
+   toast("गुनासो पठाइयो। धन्यवाद।");closeModal("pageModal");
+  }catch(e){toast(e.message);}};}
 
 // ---- थप सुविधा: किसानका हिसाब र सूचना (सबै यही फोन/ब्राउजरमा) ----
 const fmtN=v=>neNum(Math.round(v).toLocaleString("en-IN"));
@@ -93065,10 +93081,10 @@ function openPriceAlert(){
    :'<p class="muted">अहिलेसम्म भाउ सूचना राखिएको छैन।</p>';};
  window._renderPriceAlerts=render;render();
  $("paAdd").onclick=()=>{const item=$("paItem").value,price=+$("paPrice").value||0;
-  if(!item||!price)return alert("सामान र लक्ष्य भाउ लेख्नुहोस्।");
+  if(!item||!price)return toast("सामान र लक्ष्य भाउ लेख्नुहोस्।");
   const rows=store.get("price_alerts",[]);
   rows.unshift({item,price,dir:$("paDir").value});store.set("price_alerts",rows);
-  render();checkPriceAlerts();alert("भाउ सूचना राखियो।");};}
+  render();checkPriceAlerts();toast("भाउ सूचना राखियो।");};}
 function delPriceAlert(i){const rows=store.get("price_alerts",[]);rows.splice(i,1);
  store.set("price_alerts",rows);window._renderPriceAlerts&&window._renderPriceAlerts();}
 function openTransport(){
@@ -93090,7 +93106,7 @@ function openTransport(){
  <div class="row"><button class="btn blue" onclick="closeModal('pageModal');openPost('sell');$('pCategory').value='ढुवानी';$('pUnit').value='ट्रिप'">ढुवानी सेवा बेच्नुहोस्</button></div>`);
  $("tGo").onclick=()=>{const km=+$("tKm").value||0,wt=+$("tWt").value||0,
   rate=+$("tRate").value||0,other=+$("tOther").value||0,mode=$("tMode").value;
-  if(!rate||(mode!=="trip"&&!km))return alert("दूरी र दर लेख्नुहोस्।");
+  if(!rate||(mode!=="trip"&&!km))return toast("दूरी र दर लेख्नुहोस्।");
   const base=mode==="qkm"?km*wt*rate:mode==="km"?km*rate:rate;
   const total=base+other;
   $("tOut").innerHTML=`<div class="notice">ढुवानी खर्च: <strong>रु. ${fmtN(base)}</strong>
@@ -93108,7 +93124,7 @@ function openLoan(){
  कृषि ऋण/अनुदानबारे “सेवा र अनुदान” हेर्नुहोस्।</p>`);
  $("lnGo").onclick=()=>{const P=+$("lnAmt").value||0,annual=+$("lnRate").value||0,
   n=+$("lnMonths").value||0;
-  if(!P||!n)return alert("ऋण रकम र अवधि लेख्नुहोस्।");
+  if(!P||!n)return toast("ऋण रकम र अवधि लेख्नुहोस्।");
   const r=annual/1200;
   const emi=r>0?P*r*Math.pow(1+r,n)/(Math.pow(1+r,n)-1):P/n;
   const total=emi*n;
@@ -93142,12 +93158,12 @@ function openMilk(){
  window._renderMilk=render;render();
  $("mkAdd").onclick=()=>{const date=$("mkDate").value,am=+$("mkAm").value||0,
   pm=+$("mkPm").value||0,rate=+$("mkRate").value||0;
-  if(!date||(!am&&!pm))return alert("मिति र दूधको परिमाण लेख्नुहोस्।");
+  if(!date||(!am&&!pm))return toast("मिति र दूधको परिमाण लेख्नुहोस्।");
   store.set("milk_rate",rate);
   const rows=store.get("milk_records",[]).filter(r=>r.date!==date);
   rows.unshift({date,am,pm,rate});
   rows.sort((a,b)=>b.date.localeCompare(a.date));
-  store.set("milk_records",rows);render();alert("दूध रेकर्ड राखियो।");};}
+  store.set("milk_records",rows);render();toast("दूध रेकर्ड राखियो।");};}
 function delMilk(i){const rows=store.get("milk_records",[]);rows.splice(i,1);
  store.set("milk_records",rows);window._renderMilk&&window._renderMilk();}
 function openWeight(){
@@ -93186,9 +93202,9 @@ function openWeight(){
  तल-माथि हुन सक्छ। बेच्ने बेला सकभर तराजुमा तौल्नुहोस्; औषधिको मात्रा
  यही अनुमानले मात्र नतोक्नुहोस् — भेटेरिनरीसँग पक्का गर्नुहोस्।</p>`);
  $("wGo").onclick=()=>{let g=+$("wGirth").value||0,l=+$("wLen").value||0;
-  if(g<10||l<10)return alert("घेरा र लम्बाइ लेख्नुहोस्।");
+  if(g<10||l<10)return toast("घेरा र लम्बाइ लेख्नुहोस्।");
   if($("wUnit").value==="inch"){g*=2.54;l*=2.54;}
-  if(g<30||l<30||g>350||l>350)return alert("नाप मिलेन — घेरा र लम्बाइ फेरि जाँच्नुहोस्।");
+  if(g<30||l<30||g>350||l>350)return toast("नाप मिलेन — घेरा र लम्बाइ फेरि जाँच्नुहोस्।");
   const div=+$("wAnimal").value, kg=g*g*l/div;
   const pct=div===10840?0.10:0.15;
   $("wOut").innerHTML=`<div class="notice">अनुमानित तौल:
@@ -93214,7 +93230,7 @@ function openSeedCalc(){
  अलिकति बढी राख्नुहोस्।</p>`);
  $("sdGo").onclick=()=>{const [name,lo,hi,unit]=SEED_RATES[+$("sdCrop").value];
   const area=+$("sdArea").value||0;
-  if(!area)return alert("जग्गा रोपनीमा लेख्नुहोस्।");
+  if(!area)return toast("जग्गा रोपनीमा लेख्नुहोस्।");
   const f=v=>unit==="ग्राम"?fmtN(v):neNum(v.toFixed(1));
   $("sdOut").innerHTML=`<div class="notice">${esc(name)}का लागि
    ${neNum(area)} रोपनीमा करिब <strong>${f(lo*area)}–${f(hi*area)} ${unit}</strong> बीउ चाहिन्छ।</div>`;};}
@@ -93258,10 +93274,10 @@ function openCropReminder(){
  window._renderCropReminders=render;hint();render();
  $("crMonth").addEventListener("change",hint);
  $("crAdd").onclick=()=>{const crop=$("crCrop").value.trim();
-  if(!crop)return alert("बाली/काम लेख्नुहोस्।");
+  if(!crop)return toast("बाली/काम लेख्नुहोस्।");
   const rows=store.get("crop_reminders",[]);
   rows.unshift({crop,month:$("crWhen").value});
-  store.set("crop_reminders",rows);render();alert("reminder राखियो।");};}
+  store.set("crop_reminders",rows);render();toast("reminder राखियो।");};}
 function delCropReminder(i){const rows=store.get("crop_reminders",[]);rows.splice(i,1);
  store.set("crop_reminders",rows);window._renderCropReminders&&window._renderCropReminders();}
 function openExpert(){
@@ -93296,12 +93312,12 @@ function openExpert(){
  ["exBody","exName","exMobile","exTopic","exDistrict"].forEach(id=>
   $(id).addEventListener("input",syncWa));syncWa();
  $("exShare").onclick=async()=>{if($("exBody").value.trim().length<5)
-   return alert("प्रश्न लेख्नुहोस्।");
+   return toast("प्रश्न लेख्नुहोस्।");
   if(navigator.share){try{await navigator.share({text:text()});}catch(e){}}
   else{try{await navigator.clipboard.writeText(text());
-   alert("प्रश्न कपि भयो — जहाँ चाहिन्छ टाँस्नुहोस्।");}catch(e){alert(text());}}};
+   toast("प्रश्न कपि भयो — जहाँ चाहिन्छ टाँस्नुहोस्।");}catch(e){toast(text());}}};
  $("exSend").onclick=async()=>{const body=$("exBody").value.trim();
-  if(body.length<5)return alert("प्रश्न लेख्नुहोस्।");
+  if(body.length<5)return toast("प्रश्न लेख्नुहोस्।");
   try{await api("/api/expert-questions",{method:"POST",body:JSON.stringify({
     name:$("exName").value.trim(),mobile:$("exMobile").value.trim(),
     district:$("exDistrict").value,topic:$("exTopic").value,body})});
@@ -93309,9 +93325,9 @@ function openExpert(){
    rows.unshift({topic:$("exTopic").value,body,
     date:new Date().toLocaleDateString("ne-NP")});
    store.set("expert_questions",rows);
-   alert("प्रश्न पठाइयो। जवाफ च्याट/फोनबाट आउन सक्छ।");
+   toast("प्रश्न पठाइयो। जवाफ च्याट/फोनबाट आउन सक्छ।");
    closeModal("pageModal");
-  }catch(e){alert(e.message);}};}
+  }catch(e){toast(e.message);}};}
 const EXTRA=[
  ["🔔","भाउ सूचना",openPriceAlert],
  ["🛻","ढुवानी हिसाब",openTransport],
