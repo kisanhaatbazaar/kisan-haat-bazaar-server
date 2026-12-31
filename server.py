@@ -99722,7 +99722,8 @@ function navBack(){
  navLabel="";document.querySelectorAll(".modal").forEach(m=>m.classList.remove("open"));
  $("weatherPanel").hidden=true;$("ratesPanel").hidden=true;
  window.scrollTo({top:0,behavior:"smooth"});}
-window.addEventListener("popstate",()=>{
+if(new URLSearchParams(location.search).get("ai-disease"))setTimeout(openDisease,300);
+addEventListener("popstate",()=>{
  navLabel="";
  if(navStack.length)navRestore(navStack.pop());
  else{document.querySelectorAll(".modal").forEach(m=>m.classList.remove("open"));
@@ -100132,9 +100133,10 @@ function showDetail(i){pushNav("detail:"+i);
      ${l.paymentQrUrl||l.paymentMethod?`<div class="notice"><h3>💳 अनलाइन भुक्तानी — ${esc(l.paymentMethod||"QR")}</h3>
      ${l.paymentName?`<p><strong>${esc(l.paymentName)}</strong></p>`:""}
      ${l.paymentQrUrl?`<img class="main" style="max-width:260px" src="${esc(l.paymentQrUrl)}" alt="भुक्तानी QR">`:""}
-     <p>QR स्क्यान गरेर eSewa / Khalti / IME Pay / मोबाइल बैंकिङ / बैंकबाट भुक्तानी गर्नुहोस्। नाम र रकम जाँचेर मात्र पठाउनुहोस्, OTP कसैलाई नदिनुहोस्। सामान पाएपछि भुक्तानी गर्नु सुरक्षित हुन्छ।</p>
+     <p><strong>सजिलो १-२-३:</strong><br>१️⃣ आफ्नो eSewa / Khalti / IME Pay / मोबाइल बैंकिङ / बैंक एप खोल्नुहोस्<br>२️⃣ एपको QR स्क्यानले माथिको QR स्क्यान गर्नुहोस् (वा नाम/नम्बरमा पठाउनुहोस्)<br>३️⃣ नाम र रकम जाँचेर भुक्तानी गर्नुहोस्, अनि तल स्क्रिनसट पठाउनुहोस्<br>OTP कसैलाई नदिनुहोस्। सामान पाएपछि भुक्तानी गर्नु सुरक्षित हुन्छ।</p>
+     <div class="row"><button class="btn secondary" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(l.paymentName||"")}');toast('नाम/नम्बर कपी भयो')">📋 नाम/नम्बर कपी गर्नुहोस्</button></div>
      <div class="row"><button class="btn secondary" onclick="scanQr()">📷 QR स्क्यान गर्नुहोस्</button></div>
-     <label>भुक्तानी गरेको स्क्रिनसट/फोटो (इच्छा भए)</label>
+     <label>📷 यहाँ भुक्तानी स्क्रिनसट राख्नुहोस्</label>
      <input id="payShot" type="file" accept="image/*">
      <div class="row"><button class="btn" onclick="paymentDone(${i})">✅ भुक्तानी गरेँ — फोटो + मेसेज पठाउनुहोस् (OK)</button></div></div>`:""}
      <div class="row"><button class="btn secondary" onclick="addOrder(${i})">📦 Order गर्नुहोस्</button>
@@ -100827,7 +100829,7 @@ const DISEASE_PHOTOS={"मकैको फौजी कीरा (फाल आ�
 function diseaseCard(d,score,scoreLabel){
  const ph=DISEASE_PHOTOS[d.name];
  return `<div class="dcard">${ph?`<img class="main" src="/assets/item-${ph}.jpg" alt="${esc(d.name)} फोटो" loading="lazy">`:""}<h3>${esc(d.name)} <span class="badge">${esc(d.host)}</span>${score!=null?
-  ` <span class="badge">${neNum(score)}% ${esc(scoreLabel||"रङ मिलान")}</span>`:""}</h3>
+  ` <span class="badge">${neNum(score)}% ${esc(scoreLabel||"AI विश्वास")}</span>`:""}</h3>
  <p><strong>लक्षण/समस्या:</strong> ${esc(d.signs)}</p>
  <p><strong>कारण:</strong> ${esc(d.cause)}</p>
  <p><strong>रोकथाम:</strong> ${esc(d.prevent)}</p>
@@ -100851,122 +100853,90 @@ function openDiseaseGuide(){
  $("dgHosts").addEventListener("click",e=>{const b=e.target.closest(".chip");
   if(!b)return;document.querySelectorAll("#dgHosts .chip")
    .forEach(c=>c.classList.remove("on"));b.classList.add("on");render(b.dataset.h);});}
-// फोटोको रङबाट अनुमान: लक्षण छान्न नपर्ने गरी, फोटो हाल्नेबित्तिकै
-// सम्भावित रोग + प्राथमिक उपचार। यो AI निदान होइन — रङको मिलान मात्र,
-// त्यसैले प्रतिशत "रङ मिलान" भनेर देखाइन्छ, पक्का होइन।
-const PLANT_HOSTS=["धान","मकै","गोलभेँडा","आलु","काउली/बन्दा","खुर्सानी","साग/अन्य तरकारी","फलफूल"];
-function analyzeDiseasePhoto(img){
- const c=document.createElement("canvas");c.width=96;c.height=96;
- const ctx=c.getContext("2d");
- // Center crop (middle 50%): the diseased part is usually centred;
- // edges are mostly background (grass/soil/sky) and skew colours.
- const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
- const cw=iw*0.5,ch=ih*0.5;
- ctx.drawImage(img,(iw-cw)/2,(ih-ch)/2,cw,ch,0,0,96,96);
- let data;try{data=ctx.getImageData(0,0,96,96).data;}catch(e){return null;}
- const n={green:0,yellow:0,white:0,brown:0,red:0,orange:0,dark:0,grey:0,
-  greenHue:0,yellowGreen:0,orangeSat:0,redSat:0,pinkSkin:0,brownFur:0,
-  greyWhite:0,hiSat:0};
- let total=0;
- for(let i=0;i<data.length;i+=16){
-  const r=data[i],g=data[i+1],b=data[i+2];total++;
-  const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
-  const sat=mx?((mx-mn)/mx):0;
-  // Hue buckets (independent): leaf/fruit colour vs skin/fur colour.
-  // Old bug: only "green>=16%" meant plant, so banana/orange/tomato/cow/
-  // chicken/pig all fell into the animal pool, where dog mange (the only
-  // strong skin+spot tags) always won. Now plant and animal scores compete.
-  let hue=0;const d=mx-mn;
-  if(d){if(mx===r)hue=((g-b)/d)%6;else if(mx===g)hue=(b-r)/d+2;
-   else hue=(r-g)/d+4;hue*=60;if(hue<0)hue+=360;}
-  const val=mx/255;
-  if(hue>=70&&hue<=170&&sat>0.15&&val>0.12)n.greenHue++;
-  if(hue>=40&&hue<70&&sat>0.2&&val>0.15)n.yellowGreen++;
-  if(hue>=25&&hue<45&&sat>0.45&&val>0.4)n.orangeSat++;
-  if((hue<18||hue>335)&&sat>0.4&&val>0.25)n.redSat++;
-  if(hue>=5&&hue<35&&sat>0.12&&sat<0.45&&val>0.45&&r>g&&g>b)n.pinkSkin++;
-  if(hue>=10&&hue<45&&sat>0.2&&sat<0.65&&val>0.15&&val<0.65)n.brownFur++;
-  if(sat<0.15&&val>=0.55)n.greyWhite++;
-  if(sat>0.5)n.hiSat++;
-  if(mx<55)n.dark++;
-  else if(g>r+18&&g>b+10&&g>60)n.green++;
-  else if(r>140&&g>110&&b<115&&r>=g-25)n.yellow++;
-  else if(r>150&&g>55&&g<155&&b<85)n.orange++;
-  else if(r>125&&r>g+35&&r>b+35)n.red++;
-  else if(r>185&&g>185&&b>175&&sat<0.2)n.white++;
-  else if(r>65&&r<200&&g>30&&g<r-12&&b<g+10)n.brown++;
-  else if(sat<0.16&&mx>=70&&mx<=200)n.grey++;
- }
- const f={};for(const k in n)f[k]=total?n[k]/total:0;
- const clamp=v=>Math.max(0,Math.min(1,v));
- const greenYellow=f.greenHue+f.yellowGreen;
- const fruitSat=f.orangeSat+f.redSat;
- const plantScore=f.greenHue*1.7+f.yellowGreen*1.25+fruitSat*0.9;
- const animalScore=f.pinkSkin*1.25+f.brownFur*0.9+f.greyWhite*0.55+f.dark*0.25;
- const plant=plantScore>=animalScore;
- const signals={
-  yellow:clamp(f.yellow*3.2),
-  spot:clamp((f.brown+f.dark+f.orange)*2.4),
-  white:clamp(f.white*3.2),
-  rot:clamp((f.brown+f.dark)*1.9),
-  hole:clamp(f.dark*3.2),
-  wilt:clamp(f.yellow*1.6+f.brown*0.8),
-  skin:clamp(f.pinkSkin*2.0+f.red*1.6),
-  mouth_foot:clamp(f.red*2.2+f.pinkSkin*0.8),
-  insect:clamp(f.dark*0.8),
-  // extra colour patterns: white powder on green, yellow mosaic,
-  // black spots, orange rust pustules, pale/grey scab
-  powder:clamp(f.white*2.6+f.green*0.7),
-  mosaic:clamp(f.yellow*2.2+f.green*0.9),
-  blackspot:clamp(f.dark*2.8+f.brown*0.6),
-  rust:clamp(f.orange*3.4),
-  scab:clamp(f.grey*2.4+f.brown*0.7),
-  curl:clamp(f.yellow*0.7),stunted:0,
-  animal_fever:clamp(f.red*0.9+f.pinkSkin*0.5+f.brownFur*0.4),
-  animal_diarrhea:clamp(f.brown*0.9),milk:clamp(f.white*1.6),
-  breathing:clamp(f.grey*0.6+f.red*0.5),
-  death:clamp(f.dark*0.6+f.brownFur*0.3+f.red*0.3)};
- const quality=(f.dark>0.55)?"फोटो अँध्यारो छ — उज्यालोमा नजिकबाट खिचे नतिजा राम्रो हुन्छ।"
-  :(f.white>0.6)?"फोटो धेरै उज्यालो/सेतो छ — रोग लागेको ठाउँ नजिकबाट खिच्नुहोस्।":"";
- const colors=[];
- if(f.green>0.08)colors.push("हरियो "+neNum(Math.round(f.green*100))+"%");
- if(f.yellow>0.04)colors.push("पहेँलो "+neNum(Math.round(f.yellow*100))+"%");
- if(f.brown+f.dark>0.06)colors.push("खैरा/काला दाग "+neNum(Math.round((f.brown+f.dark)*100))+"%");
- if(f.white>0.04)colors.push("सेतो "+neNum(Math.round(f.white*100))+"%");
- if(f.red>0.03)colors.push("रातो छाला/घाउ "+neNum(Math.round(f.red*100))+"%");
- if(f.orange>0.03)colors.push("रातो-खैरो (सिन्दुरे) "+neNum(Math.round(f.orange*100))+"%");
- // Host weights: dog only wins for dog-like photos (much hairless
- // pink/grey skin, low saturation); pig/chicken/horse have their own
- // colour signs. Otherwise common livestock (cow/buffalo) ranks first.
- const dogLike=f.pinkSkin>=0.32&&f.greyWhite>=0.07&&f.hiSat<0.3;
- const pigLike=f.pinkSkin>=0.45&&f.greyWhite<0.07;
- const chickenLike=f.hiSat>=0.5&&f.redSat>=0.07&&greenYellow<0.12;
- const fruitLike=fruitSat>=0.3||(f.yellowGreen>=0.4&&f.greenHue<0.1)
-  ||(f.redSat>=0.1&&f.greyWhite<0.12&&!chickenLike);
- const hw={"गाई/भैंसी":1.0,"बाख्रा":0.8,"कुखुरा":0.75,"सुँगुर":0.7,
-  "घोडा":0.55,"कुकुर":0.3};
- if(f.greyWhite>=0.2)hw["गाई/भैंसी"]=1.15;
- if(f.brownFur>=0.35)hw["घोडा"]=4.5;
- if(dogLike)Object.assign(hw,{"कुकुर":1.6,"गाई/भैंसी":0.5,"सुँगुर":0.5,"कुखुरा":0.5});
- if(pigLike)Object.assign(hw,{"सुँगुर":2.4,"कुकुर":0.35,"गाई/भैंसी":0.4});
- if(chickenLike)Object.assign(hw,{"कुखुरा":3.4,"गाई/भैंसी":0.35,"कुकुर":0.25});
- if(fruitLike)Object.assign(hw,{"फलफूल":1.9,"गोलभेँडा":1.7,"खुर्सानी":1.4,
-  "धान":0.55,"मकै":0.6,"गाई/भैंसी":0.55,"कुकुर":0.25});
- const tot=plantScore+animalScore+1e-9;
- const wp=plantScore/tot,wa=animalScore/tot;
- const ranked=DISEASES.map(d=>{
-   const sum=d.tags.reduce((a,t)=>a+(signals[t]||0),0);
-   const poolw=PLANT_HOSTS.includes(d.host)?wp:wa;
-   const score=sum/Math.sqrt(Math.max(1,d.tags.length))
-    *(0.08+0.92*poolw*poolw)*(hw[d.host]||1);
-   return {d,pct:Math.min(85,Math.round(score*50))};})
-  .filter(x=>x.pct>=8).sort((a,b)=>b.pct-a.pct).slice(0,4);
- return {plant,colors,ranked,quality};}
+// AI रोग पहिचान (साँच्चैको मोडेल, रङ अनुमान हटाइयो):
+// Transformers.js बाट फोन/ब्राउजरमै चल्छ, key/signup चाहिँदैन।
+// १) ImageNet MobileNetV2: जनावर हो कि होइन छुट्याउँछ।
+// २) PlantVillage MobileNetV2 (38 वर्ग): बालीको रोग चिन्छ।
+// पहिलोपटक मोडेल डाउनलोड हुन्छ (~२३ MB), त्यसपछि cache हुन्छ।
+const AI_PLANT_MODEL="onnx-community/mobilenet_v2_1.0_224-plant-disease-identification-ONNX";
+const AI_GENERAL_MODEL="onnx-community/mobilenet_v2_1.0_224-ONNX";
+const AI_LABEL_NE={
+ "Apple Scab":["स्याउको दाद (स्क्याब)","फलफूल"],"Apple with Black Rot":["स्याउ कालो कुहिने","फलफूल"],
+ "Cedar Apple Rust":["स्याउ सिन्दुरे (रस्ट)","फलफूल"],"Healthy Apple":["स्वस्थ स्याउ","फलफूल"],
+ "Healthy Blueberry Plant":["स्वस्थ ब्लुबेरी","फलफूल"],"Cherry with Powdery Mildew":["चेरी धुले ढुसी","फलफूल"],
+ "Healthy Cherry Plant":["स्वस्थ चेरी","फलफूल"],
+ "Corn (Maize) with Cercospora and Gray Leaf Spot":["मकै खैरो पात दाग","मकै"],
+ "Corn (Maize) with Common Rust":["मकै सिन्दुरे (रस्ट)","मकै"],
+ "Corn (Maize) with Northern Leaf Blight":["मकै पात झुल्सा","मकै"],
+ "Healthy Corn (Maize) Plant":["स्वस्थ मकै","मकै"],
+ "Grape with Black Rot":["अङ्गुर कालो कुहिने","फलफूल"],
+ "Grape with Esca (Black Measles)":["अङ्गुर एस्का रोग","फलफूल"],
+ "Grape with Isariopsis Leaf Spot":["अङ्गुर पात दाग","फलफूल"],
+ "Healthy Grape Plant":["स्वस्थ अङ्गुर","फलफूल"],
+ "Orange with Citrus Greening":["सुन्तला हरियो रोग (ग्रीनिङ)","फलफूल"],
+ "Peach with Bacterial Spot":["आरु ब्याक्टेरियल दाग","फलफूल"],
+ "Healthy Peach Plant":["स्वस्थ आरु","फलफूल"],
+ "Bell Pepper with Bacterial Spot":["भेडे खुर्सानी ब्याक्टेरियल दाग","खुर्सानी"],
+ "Healthy Bell Pepper Plant":["स्वस्थ भेडे खुर्सानी","खुर्सानी"],
+ "Potato with Early Blight":["आलु अगाडि डढुवा (अर्ली ब्लाइट)","आलु"],
+ "Potato with Late Blight":["आलुको डढुवा (लेट ब्लाइट)","आलु"],
+ "Healthy Potato Plant":["स्वस्थ आलु","आलु"],
+ "Healthy Raspberry Plant":["स्वस्थ रास्पबेरी","फलफूल"],
+ "Healthy Soybean Plant":["स्वस्थ भटमास","साग/अन्य तरकारी"],
+ "Squash with Powdery Mildew":["फर्सी धुले ढुसी","साग/अन्य तरकारी"],
+ "Strawberry with Leaf Scorch":["स्ट्रबेरी पात डढ्ने","फलफूल"],
+ "Healthy Strawberry Plant":["स्वस्थ स्ट्रबेरी","फलफूल"],
+ "Tomato with Bacterial Spot":["गोलभेँडा ब्याक्टेरियल दाग","गोलभेँडा"],
+ "Tomato with Early Blight":["गोलभेँडा अगाडि डढुवा (अर्ली ब्लाइट)","गोलभेँडा"],
+ "Tomato with Late Blight":["गोलभेँडाको डढुवा (लेट ब्लाइट)","गोलभेँडा"],
+ "Tomato with Leaf Mold":["गोलभेँडा पात ढुसी","गोलभेँडा"],
+ "Tomato with Septoria Leaf Spot":["गोलभेँडा सेप्टोरिया पात दाग","गोलभेँडा"],
+ "Tomato with Spider Mites or Two-spotted Spider Mite":["गोलभेँडा रातो माकुरो किरा","गोलभेँडा"],
+ "Tomato with Target Spot":["गोलभेँडा टार्गेट दाग","गोलभेँडा"],
+ "Tomato Yellow Leaf Curl Virus":["गोलभेँडा पहेँलो पात बटारिने भाइरस","गोलभेँडा"],
+ "Tomato Mosaic Virus":["गोलभेँडा मोजाइक भाइरस","गोलभेँडा"],
+ "Healthy Tomato Plant":["स्वस्थ गोलभेँडा","गोलभेँडा"]};
+const AI_ANIMAL_WORDS=["ox","buffalo","cow","bull","ram","sheep","goat","ibex","llama","alpaca","hen","cock","rooster","chicken","duck","goose","hog","pig","boar","horse","sorrel","muzzle","dog","cat","pointer","retriever","shepherd","terrier","hound","spaniel","collie","chow","beaver","rabbit","donkey","mule","camel","elephant","tiger","lion","bear","deer","monkey","bird","partridge","vulture","eagle","owl","snake","fish","frog","turtle","spider","bee","butterfly","armadillo"];
+let aiPipes=null;
+async function loadAiDisease(onStatus){
+ if(aiPipes)return aiPipes;
+ onStatus("🤖 AI मोडेल डाउनलोड हुँदै छ (पहिलोपटक मात्र, केही समय लाग्छ)…");
+ const tf=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.2/dist/transformers.min.js");
+ const general=await tf.pipeline("image-classification",AI_GENERAL_MODEL,{dtype:"fp32"});
+ onStatus("🤖 AI मोडेल तयार हुँदै छ…");
+ const plant=await tf.pipeline("image-classification",AI_PLANT_MODEL,{dtype:"fp32"});
+ aiPipes={general,plant};return aiPipes;}
+async function analyzeDiseasePhotoAI(dataUrl,onStatus){
+ const {general,plant}=await loadAiDisease(onStatus);
+ onStatus("🤖 AI ले फोटो हेर्दै छ…");
+ const g=await general(dataUrl,{top_k:5});
+ let animalScore=0,animalLabel="";
+ for(const r of g){const lab=r.label.toLowerCase();
+  if(AI_ANIMAL_WORDS.some(w=>lab.includes(w))){
+   animalScore+=r.score;if(!animalLabel)animalLabel=r.label;}}
+ if(animalScore>=0.12)return {animal:true,animalLabel,
+  animalPct:Math.round(animalScore*100)};
+ const res=await plant(dataUrl,{top_k:4});
+ return {animal:false,results:res.map(r=>({label:r.label,
+  pct:Math.round(r.score*100)}))};}
+function aiDiseaseCard(r){
+ const ne=AI_LABEL_NE[r.label]||[r.label,"बाली"];
+ const healthy=r.label.startsWith("Healthy");
+ const match=DISEASES.find(d=>d.name===ne[0])||
+  DISEASES.find(d=>d.host===ne[1]&&
+   ne[0].split(" ").some(w=>w.length>3&&d.name.includes(w)));
+ if(match)return diseaseCard(match,r.pct,"AI विश्वास");
+ const treat=healthy?"बिरुवा स्वस्थ देखिन्छ। नियमित पानी, मल र झार सफा राख्नुहोस्; हप्तामा एकपटक पातमुनि हेर्नुहोस्।"
+  :"रोगी पात हटाएर जलाउनुहोस्, बिहान जरामा मात्र पानी दिनुहोस्, दूरी/हावा मिलाउनुहोस्। औषधि प्राविधिक सल्लाह र लेबलअनुसार मात्र।";
+ return `<div class="dcard"><h3>${esc(ne[0])} <span class="badge">${esc(ne[1])}</span>
+  <span class="badge">${neNum(r.pct)}% AI विश्वास</span></h3>
+  <p class="notice">🩹 <strong>प्राथमिक उपचार:</strong> ${treat}</p>
+  <p class="notice">⚠️ पक्का गर्न कृषि प्राविधिकलाई फोटो देखाउनुहोस्।</p></div>`;}
 function openDisease(){
  openPage("फोटोबाट रोग — फोटो हाल्नुहोस्, रोग र उपचार आफैँ देखिन्छ",`
  <div class="notice">फोटो खिच्नुहोस् वा अपलोड गर्नुहोस् — रोग र
- प्राथमिक उपचार आफैँ देखिन्छ। यो रङको अनुमान हो, पक्का AI निदान
- होइन; पक्का गर्न प्राविधिक/भेटेरिनरीलाई फोटो देखाउनुहोस्।</div>
+ प्राथमिक उपचार आफैँ देखिन्छ। AI मोडेलले फोटो हेरेर रोग चिन्छ (पहिलोपटक मोडेल डाउनलोड हुन्छ)।
+ बालीको पातको फोटोमा राम्रो काम गर्छ; पक्का गर्न प्राविधिकलाई देखाउनुहोस्।</div>
  <label>रोग लागेको ठाउँको फोटो</label>
  <div class="row"><button class="btn" id="dCamBtn">📷 फोटो खिच्नुहोस्</button>
  <button class="btn blue" id="dUpBtn">📁 अपलोड गर्नुहोस्</button></div>
@@ -100985,23 +100955,45 @@ function openDisease(){
     <p class="muted">फोटो यही फोनमा मात्र रहन्छ, कतै पठाइँदैन। प्राविधिकलाई देखाउन यही फोटो राख्नुहोस्।</p>`;
   $("dOut").innerHTML='<p class="muted">फोटो हेर्दै… रोग र उपचार ल्याउँदै छ।</p>';
   const img=$("dImg");
-  const show=()=>{const a=analyzeDiseasePhoto(img);
-   if(!a||!a.ranked.length){
-    $("dOut").innerHTML=`<div class="notice">फोटोबाट रोग अनुमान गर्न
-     सकिएन। रोग लागेको ठाउँ नजिकबाट, उज्यालोमा फोटो खिचेर फेरि
-     राख्नुहोस् — वा फोटोसहित कृषि प्राविधिक/भेटेरिनरीलाई
-     देखाउनुहोस्।</div>`;return;}
-   $("dOut").innerHTML=
-    `<h3>फोटोबाट सम्भावित रोगहरू — नाम, फोटो र प्राथमिक उपचार</h3>
-     <div class="notice">फोटोमा देखिएको रङ: ${a.colors.map(esc).join(" · ")||"स्पष्ट रङ छैन"}<br>
-     अनुमान: <strong>${a.plant?"🌿 तरकारी / फलफूल / बाली":"🐄 गाई-वस्तु / जनावर"}</strong>को रोग जस्तो देखिन्छ।${a.quality?"<br>⚠️ "+esc(a.quality):""}
-     तलका रोगमध्ये मिल्दोमा प्राथमिक उपचार सुरु गर्नुहोस्, पक्का गर्न
-     प्राविधिक/भेटेरिनरीलाई फोटो देखाउनुहोस्।</div>`+
-    a.ranked.map(x=>diseaseCard(x.d,x.pct,"रङ मिलान")).join("")+
-    `<div class="row"><button class="btn secondary" onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
-   $("dOut").scrollIntoView({behavior:"smooth"});};
-  if(img.complete&&img.naturalWidth)show();else img.onload=show;};
- $("dPhoto").onchange=()=>onDiseasePhoto($("dPhoto"));
+  const dataUrl="data:image/jpeg;base64,"+b64;
+  try{
+   const a=await analyzeDiseasePhotoAI(dataUrl,
+    t=>{$("dOut").innerHTML='<p class="muted">'+esc(t)+'</p>';});
+   if(a.animal){
+    $("dOut").innerHTML=`<div class="notice">🐄 AI ले यो
+     <strong>जनावर</strong>को फोटो चिन्यो (${esc(a.animalLabel)},
+     ${neNum(a.animalPct)}%)। जनावरको रोग चिन्ने AI अहिले छैन —
+     गलत रोग देखाउँदैनौँ।</div>
+     <div class="dcard"><h3>🩹 प्राथमिक उपचार (सामान्य)</h3>
+     <p>बिरामी जनावर छुट्टै राख्नुहोस्, सफा पानी र नरम खाना दिनुहोस्,
+     घाउ भए सफा पानीले धोएर छोप्नुहोस्, ज्वरो/खाना नखाए तुरुन्त
+     भेटेरिनरी/पशु सेवा केन्द्रमा खबर गर्नुहोस्। आफैँ औषधि नदिनुहोस्।</p></div>
+     <div class="row"><button class="btn secondary"
+      onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
+   }else if(!a.results.length||a.results[0].pct<25){
+    $("dOut").innerHTML=`<div class="notice">AI ले यो फोटोबाट रोग
+     पक्का चिन्न सकेन। रोग लागेको <strong>पात</strong> नजिकबाट,
+     उज्यालोमा, एउटा पात मात्र देखिने गरी फोटो खिचेर फेरि
+     राख्नुहोस्।</div>`+
+     a.results.map(aiDiseaseCard).join("");
+   }else{
+    $("dOut").innerHTML=
+     `<h3>🤖 AI नतिजा — रोग, विश्वास % र प्राथमिक उपचार</h3>
+      <div class="notice">सबैभन्दा मिल्दो रोग माथि छ। औषधि हाल्नुअघि
+      प्राविधिकलाई फोटो देखाएर पक्का गर्नुहोस्।</div>`+
+     a.results.map(aiDiseaseCard).join("")+
+     `<div class="row"><button class="btn secondary"
+       onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
+   }
+  }catch(e){
+   $("dOut").innerHTML=`<div class="notice">AI मोडेल लोड भएन
+    (इन्टरनेट जाँच्नुहोस्) — फेरि प्रयास गर्नुहोस्, वा रोग उपचार
+    सूची हेर्नुहोस्।</div>
+    <div class="row"><button class="btn secondary"
+     onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
+  }
+  $("dOut").scrollIntoView({behavior:"smooth"});};
+$("dPhoto").onchange=()=>onDiseasePhoto($("dPhoto"));
  $("dUpload").onchange=()=>onDiseasePhoto($("dUpload"));
 }
 function openVideos(){
