@@ -99478,6 +99478,7 @@ footer{border-top:1px solid var(--line);margin-top:30px}
 </section>
 
 <div class="bigrow" style="margin-top:14px"><button class="big sell" id="allAdsBtn" onclick="openAllAds()">📋 विज्ञापन हेर्ने — सबै विज्ञापन</button></div>
+<div class="bigrow" style="margin-top:10px"><button class="big buy" id="payHomeBtn" onclick="openPaymentSetup()">💳 अनलाइन भुक्तानी — eSewa / Khalti / बैंक QR राख्नुहोस्</button></div>
 
 <div class="trust" aria-label="मुख्य जानकारी">
 <div><span>🗺️</span>सबै ७७ जिल्ला</div>
@@ -99672,11 +99673,35 @@ let langTimer=null;
 new MutationObserver(()=>{if(LANG!=="en")return;clearTimeout(langTimer);
  langTimer=setTimeout(()=>applyLang(),60);}).observe(document.body,{childList:true,subtree:true});
 function refreshLangPill(){$("settingsBtn").textContent=LANG==="en"?"⚙️ Settings English":"⚙️ सेटिङ नेपाली";updateClock();}
-function updateClock(){const el=$("profileClock");if(!el)return;const now=new Date();
- const loc=LANG==="en"?"en-GB":"ne-NP";
- const date=now.toLocaleDateString(loc,{weekday:"short",day:"numeric",month:"short",year:"numeric"});
- const time=now.toLocaleTimeString(loc,{hour:"numeric",minute:"2-digit",hour12:true});
- el.innerHTML="<b>"+esc(time)+"</b> · "+esc(date);}
+// नेपाली पात्रो (वि.सं.) + नेपाल समय (Asia/Kathmandu, UTC+5:45)
+const BS_MONTHS_NE=["बैशाख","जेठ","असार","साउन","भदौ","असोज","कात्तिक","मंसिर","पुस","माघ","फागुन","चैत"];
+const BS_MONTHS_EN=["Baisakh","Jestha","Asar","Shrawan","Bhadra","Ashwin","Kartik","Mangsir","Poush","Magh","Falgun","Chaitra"];
+const BS_DAYS={2082:[31,31,32,31,31,31,30,29,30,29,30,30],
+ 2083:[31,31,32,31,31,31,30,29,30,29,30,30],
+ 2084:[31,31,32,31,31,30,30,30,29,30,30,30],
+ 2085:[31,32,31,32,30,31,30,30,29,30,30,30]};
+function bsFromAd(y,m,d){ // anchor: 2082-01-01 = 2025-04-14 AD
+ let days=Math.floor((Date.UTC(y,m-1,d)-Date.UTC(2025,3,14))/86400000);
+ let year=2082;
+ while(true){const t=(BS_DAYS[year]||BS_DAYS[2085]).reduce((a,b)=>a+b,0);
+  if(days<t)break;days-=t;year++;}
+ const md=BS_DAYS[year]||BS_DAYS[2085];let month=0;
+ while(days>=md[month]){days-=md[month];month++;}
+ return {year,month:month+1,day:days+1};}
+function nepalNow(){const p=new Intl.DateTimeFormat("en-GB",
+ {timeZone:"Asia/Kathmandu",year:"numeric",month:"numeric",day:"numeric",
+  hour:"numeric",minute:"2-digit",hour12:true,weekday:"short"})
+ .formatToParts(new Date());const o={};p.forEach(x=>o[x.type]=x.value);return o;}
+function updateClock(){const el=$("profileClock");if(!el)return;
+ const n=nepalNow();const bs=bsFromAd(+n.year,+n.month,+n.day);
+ const wdNe={Sun:"आइतबार",Mon:"सोमबार",Tue:"मङ्गलबार",Wed:"बुधबार",
+  Thu:"बिहीबार",Fri:"शुक्रबार",Sat:"शनिबार"}[n.weekday]||n.weekday;
+ const time=n.hour+":"+n.minute+" "+(n.dayPeriod||"").toUpperCase();
+ if(LANG==="en"){el.innerHTML="<b>"+esc(time)+"</b> Nepal · "+
+  bs.day+" "+BS_MONTHS_EN[bs.month-1]+" "+bs.year+" BS · "+esc(n.weekday);}
+ else{el.innerHTML="<b>"+esc(neNum(time.replace("AM","बिहान").replace("PM","बेलुका")))+
+  "</b> नेपाल · "+esc(neNum(bs.day))+" "+BS_MONTHS_NE[bs.month-1]+" "+
+  esc(neNum(bs.year))+" · "+esc(wdNe);}}
 updateClock();setInterval(updateClock,20000);
 function fillSelect(el,items){items.forEach(v=>{const o=document.createElement("option");o.value=v;o.textContent=v;el.appendChild(o);});}
 fillSelect($("category"),CATEGORIES);fillSelect($("district"),DISTRICTS);
@@ -100097,7 +100122,7 @@ function cardHtml(l,i){const fav=favorites().includes(l.id);return `
   <div class="body"><button class="fav" title="मनपरेको" onclick="event.stopPropagation();toggleFav('${esc(l.id)}')">${fav?"❤️":"🤍"}</button>
    <div class="type">${l.type==="sell"?"बेच्ने":"किन्न खोजेको"} · ${esc(l.category)} · ${esc(l.district)}${l.place?" · 📍 "+esc(l.place):""}</div>
    <strong>${esc(l.title)}</strong>
-   <div class="price">रु. ${neNum(l.price)} / ${esc(l.unit)}</div>
+   <div class="price">रु. ${neNum(l.price)} / ${esc(l.unit)}</div>${l.paymentQrUrl||l.paymentMethod?`<div style="color:#1565d8;font-weight:700">💳 ${esc(l.paymentMethod||"QR")} भुक्तानी छ</div>`:""}
   </div></div>`;}
 function toggleFav(id){let f=favorites();
  f=f.includes(id)?f.filter(x=>x!==id):[...f,id];store.set("favorites",f);load();}
@@ -100132,12 +100157,12 @@ function showDetail(i){pushNav("detail:"+i);
      <div class="row"><button class="btn blue" onclick="startChat('${esc(l.id)}')">💬 मेसेज / कल गर्नुहोस्</button></div>
      ${l.paymentQrUrl||l.paymentMethod?`<div class="notice"><h3>💳 अनलाइन भुक्तानी — ${esc(l.paymentMethod||"QR")}</h3>
      ${l.paymentName?`<p><strong>${esc(l.paymentName)}</strong></p>`:""}
-     ${l.paymentQrUrl?`<img class="main" style="max-width:260px" src="${esc(l.paymentQrUrl)}" alt="भुक्तानी QR">`:""}
+     ${l.paymentQrUrl?`<img class="main" style="max-width:300px;border:3px solid #1565d8;border-radius:14px" src="${esc(l.paymentQrUrl)}" alt="भुक्तानी QR"><div class="row"><a class="btn secondary" style="text-align:center;text-decoration:none" href="${esc(l.paymentQrUrl)}" download="payment-qr.jpg">⬇️ QR फोटो सेभ गर्नुहोस्</a></div>`:""}<p style="font-size:19px"><strong>तिर्ने रकम: रु. ${neNum(l.price)} / ${esc(l.unit)}</strong></p>
      <p><strong>सजिलो १-२-३:</strong><br>१️⃣ आफ्नो eSewa / Khalti / IME Pay / मोबाइल बैंकिङ / बैंक एप खोल्नुहोस्<br>२️⃣ एपको QR स्क्यानले माथिको QR स्क्यान गर्नुहोस् (वा नाम/नम्बरमा पठाउनुहोस्)<br>३️⃣ नाम र रकम जाँचेर भुक्तानी गर्नुहोस्, अनि तल स्क्रिनसट पठाउनुहोस्<br>OTP कसैलाई नदिनुहोस्। सामान पाएपछि भुक्तानी गर्नु सुरक्षित हुन्छ।</p>
      <div class="row"><button class="btn secondary" onclick="navigator.clipboard&&navigator.clipboard.writeText('${esc(l.paymentName||"")}');toast('नाम/नम्बर कपी भयो')">📋 नाम/नम्बर कपी गर्नुहोस्</button></div>
      <div class="row"><button class="btn secondary" onclick="scanQr()">📷 QR स्क्यान गर्नुहोस्</button></div>
      <label>📷 यहाँ भुक्तानी स्क्रिनसट राख्नुहोस्</label>
-     <input id="payShot" type="file" accept="image/*">
+     <input id="payShot" type="file" accept="image/*" onchange="previewPayShot(this)"><div id="payShotPreview"></div>
      <div class="row"><button class="btn" onclick="paymentDone(${i})">✅ भुक्तानी गरेँ — फोटो + मेसेज पठाउनुहोस् (OK)</button></div></div>`:""}
      <div class="row"><button class="btn secondary" onclick="addOrder(${i})">📦 Order गर्नुहोस्</button>
      <button class="btn secondary" onclick="reportListing('${esc(l.id)}')">🚩 रिपोर्ट गर्नुहोस्</button></div>`}
@@ -100147,6 +100172,7 @@ function showDetail(i){pushNav("detail:"+i);
 }
 async function paymentDone(i){const l=listings[i];
  const shotEl=$("payShot");const shotFile=shotEl&&shotEl.files[0];
+ if(!shotFile){toast("पहिले भुक्तानी स्क्रिनसट राख्नुहोस्, अनि OK थिच्नुहोस्।");if(shotEl)shotEl.focus();return;}
  const shotB64=shotFile?await photoBase64(shotFile,1000):null;
  if(await startChat(l.id)){
   try{
@@ -100159,6 +100185,37 @@ async function paymentDone(i){const l=listings[i];
    " मा पैसा आएको जाँचेर OK भन्नुहोस्।"})});
    pollMsgs();toast("भुक्तानीको फोटो + मेसेज पठाइयो।");
   }catch(e){toast(e.message);}}}
+function previewPayShot(input){const f=input.files[0];const box=$("payShotPreview");if(!box)return;
+ box.innerHTML=f?`<p>✅ स्क्रिनसट छानियो: ${esc(f.name)}</p><img class="main" style="max-width:260px" src="${URL.createObjectURL(f)}" alt="भुक्तानी स्क्रिनसट">`:"";}
+function openPaymentSetup(){
+ const saved=store.get("payMethod",""),savedName=store.get("payName",""),savedQr=store.get("payQr","");
+ openPage("💳 अनलाइन भुक्तानी",`
+ <div class="notice"><strong>बेच्नेले यहाँ आफ्नो QR राख्नुहोस्।</strong><br>
+ विज्ञापन हाल्दा यो QR आफैँ जान्छ। किन्नेले eSewa / Khalti / IME Pay / मोबाइल बैंकिङ / बैंक एपबाट स्क्यान गरेर सिधै तपाईंलाई भुक्तानी गर्छन्। यो वेबसाइटले पैसा लिँदैन।</div>
+ <p>${saved?`✅ अहिले राखिएको: <strong>${esc(saved)}</strong>${savedName?" · "+esc(savedName):""}${savedQr?" · QR छ":" · QR छैन"}`:"⚠️ अहिले भुक्तानी QR राखिएको छैन। तल राख्नुहोस्।"}</p>
+ <label>१️⃣ भुक्तानी तरिका छान्नुहोस् (eSewa / Khalti / IME Pay / सबै बैंक / मोबाइल बैंकिङ)</label>
+ <select id="paySetupMethod">${payOptions(saved)}</select>
+ <label>२️⃣ भुक्तानी नाम / नम्बर / खाता नम्बर लेख्नुहोस्</label>
+ <input id="paySetupName" maxlength="80" value="${esc(savedName)}" placeholder="जस्तै: राम बहादुर · 98XXXXXXXX">
+ <label>३️⃣ आफ्नो eSewa/Khalti/बैंक QR फोटो अपलोड गर्नुहोस्</label>
+ <input id="paySetupQr" type="file" accept="image/*" onchange="previewPaySetupQr(this)">
+ <div id="paySetupPreview">${savedQr?`<img class="main" style="max-width:260px" src="data:image/jpeg;base64,${savedQr}" alt="मेरो भुक्तानी QR">`:""}</div>
+ <div class="row"><button class="btn" id="paySetupSave" style="font-size:19px">✅ QR सुरक्षित गर्नुहोस्</button></div>
+ <h3>किन्नेले कसरी तिर्ने? सजिलो १-२-३</h3>
+ <p>१️⃣ विज्ञापन खोलेर बेच्नेको QR हेर्नुहोस्<br>२️⃣ आफ्नो eSewa / Khalti / मोबाइल बैंकिङ / बैंक एपको QR स्क्यानले स्क्यान गर्नुहोस्, नाम र रकम जाँचेर तिर्नुहोस्<br>३️⃣ स्क्रिनसट राखेर “✅ भुक्तानी गरेँ (OK)” थिच्नुहोस् — बेच्नेलाई च्याटमा जान्छ</p>
+ <div class="row"><button class="btn secondary" onclick="scanQr()">📷 QR स्क्यान गर्नुहोस्</button></div>
+ <p class="muted">OTP/PIN कसैलाई नदिनुहोस्। सामान पाएपछि भुक्तानी गर्नु सुरक्षित हुन्छ। नक्कली QR/खाता नराख्नुहोस्।</p>`);
+ $("paySetupSave").onclick=async()=>{
+  const method=$("paySetupMethod").value,name=$("paySetupName").value.trim();
+  const qf=$("paySetupQr").files[0];
+  if(!method){toast("पहिले eSewa/Khalti/बैंक छान्नुहोस्।");return;}
+  if(!name&&!qf&&!savedQr){toast("नाम/नम्बर वा QR फोटो राख्नुहोस्।");return;}
+  store.set("payMethod",method);store.set("payName",name);
+  if(qf){const q=await photoBase64(qf,800);if(q)store.set("payQr",q);}
+  toast("✅ भुक्तानी QR सुरक्षित भयो। अब विज्ञापन हाल्दा आफैँ जान्छ।");
+  openPaymentSetup();};}
+function previewPaySetupQr(input){const f=input.files[0];const box=$("paySetupPreview");
+ if(box&&f)box.innerHTML=`<p>✅ QR छानियो</p><img class="main" style="max-width:260px" src="${URL.createObjectURL(f)}" alt="QR">`;}
 // QR scan with the phone camera (BarcodeDetector where available).
 // Honest fallback: open eSewa/Khalti/bank app and scan the QR shown.
 async function scanQr(){
@@ -100836,7 +100893,7 @@ function diseaseCard(d,score,scoreLabel){
  <p class="notice">🩹 <strong>प्राथमिक उपचार:</strong> ${esc(d.treat)}</p>
  <p><strong>औषधि:</strong> ${esc(d.medicine)}</p>
  <p class="notice">⚠️ ${esc(d.expert)}</p></div>`;}
-function openDiseaseGuide(){
+function openDiseaseGuide(host){
  openPage("रोग उपचार — फोटो, रोगको नाम र प्राथमिक उपचार",infoPhoto("रोग उपचार")+`
  <div class="notice">बाली/जनावर छान्नुहोस्, त्यसका रोगहरू खुल्छन्। हरेकमा लक्षण,
  कारण, रोकथाम र उपचार छ। औषधि प्रयोग गर्नुअघि लेबल पढ्नुहोस् र कृषि
@@ -100849,7 +100906,7 @@ function openDiseaseGuide(){
   DISEASES.filter(d=>d.host===h).map(d=>diseaseCard(d)).join("")+
   `<p class="muted">आधिकारिक जानकारी: <a href="https://doa.gov.np/" target="_blank" rel="noopener">कृषि विभाग</a> ·
   <a href="https://dls.gov.np/" target="_blank" rel="noopener">पशु सेवा विभाग</a></p>`;};
- render(DISEASE_HOSTS[0]);
+ render(DISEASE_HOSTS.includes(host)?host:DISEASE_HOSTS[0]);
  $("dgHosts").addEventListener("click",e=>{const b=e.target.closest(".chip");
   if(!b)return;document.querySelectorAll("#dgHosts .chip")
    .forEach(c=>c.classList.remove("on"));b.classList.add("on");render(b.dataset.h);});}
@@ -100897,27 +100954,31 @@ const AI_LABEL_NE={
  "Tomato Mosaic Virus":["गोलभेँडा मोजाइक भाइरस","गोलभेँडा"],
  "Healthy Tomato Plant":["स्वस्थ गोलभेँडा","गोलभेँडा"]};
 const AI_ANIMAL_WORDS=["ox","buffalo","cow","bull","ram","sheep","goat","ibex","llama","alpaca","hen","cock","rooster","chicken","duck","goose","hog","pig","boar","horse","sorrel","muzzle","dog","cat","pointer","retriever","shepherd","terrier","hound","spaniel","collie","chow","beaver","rabbit","donkey","mule","camel","elephant","tiger","lion","bear","deer","monkey","bird","partridge","vulture","eagle","owl","snake","fish","frog","turtle","spider","bee","butterfly","armadillo"];
-let aiPipes=null;
+let aiPipes=null,aiPipesPromise=null;
 async function loadAiDisease(onStatus){
  if(aiPipes)return aiPipes;
- onStatus("🤖 AI मोडेल डाउनलोड हुँदै छ (पहिलोपटक मात्र, केही समय लाग्छ)…");
- const tf=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.2/dist/transformers.min.js");
- const general=await tf.pipeline("image-classification",AI_GENERAL_MODEL,{dtype:"fp32"});
- onStatus("🤖 AI मोडेल तयार हुँदै छ…");
- const plant=await tf.pipeline("image-classification",AI_PLANT_MODEL,{dtype:"fp32"});
- aiPipes={general,plant};return aiPipes;}
+ if(aiPipesPromise)return aiPipesPromise;
+ if(onStatus)onStatus("🤖 AI तयार हुँदै छ (पहिलोपटक मात्र केही समय)…");
+ aiPipesPromise=(async()=>{
+  const tf=await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.2/dist/transformers.min.js");
+  const mk=async(m)=>{try{return await tf.pipeline("image-classification",m,{dtype:"q8"});}
+   catch(e){return await tf.pipeline("image-classification",m,{dtype:"fp32"});}};
+  const [general,plant]=await Promise.all([mk(AI_GENERAL_MODEL),mk(AI_PLANT_MODEL)]);
+  aiPipes={general,plant};return aiPipes;})();
+ try{return await aiPipesPromise;}catch(e){aiPipesPromise=null;throw e;}}
+function preloadAiDisease(){loadAiDisease(null).catch(()=>{});}
 async function analyzeDiseasePhotoAI(dataUrl,onStatus){
  const {general,plant}=await loadAiDisease(onStatus);
  onStatus("🤖 AI ले फोटो हेर्दै छ…");
- const g=await general(dataUrl,{top_k:5});
+ const [g,pres]=await Promise.all([general(dataUrl,{top_k:5}),
+  plant(dataUrl,{top_k:4})]);
  let animalScore=0,animalLabel="";
  for(const r of g){const lab=r.label.toLowerCase();
   if(AI_ANIMAL_WORDS.some(w=>lab.includes(w))){
    animalScore+=r.score;if(!animalLabel)animalLabel=r.label;}}
  if(animalScore>=0.12)return {animal:true,animalLabel,
   animalPct:Math.round(animalScore*100)};
- const res=await plant(dataUrl,{top_k:4});
- return {animal:false,results:res.map(r=>({label:r.label,
+ return {animal:false,results:pres.map(r=>({label:r.label,
   pct:Math.round(r.score*100)}))};}
 function aiDiseaseCard(r){
  const ne=AI_LABEL_NE[r.label]||[r.label,"बाली"];
@@ -100932,6 +100993,18 @@ function aiDiseaseCard(r){
   <span class="badge">${neNum(r.pct)}% AI विश्वास</span></h3>
   <p class="notice">🩹 <strong>प्राथमिक उपचार:</strong> ${treat}</p>
   <p class="notice">⚠️ पक्का गर्न कृषि प्राविधिकलाई फोटो देखाउनुहोस्।</p></div>`;}
+
+const AI_SPECIES=[
+ [["ox","buffalo","cow","bull"],"गाई/भैंसी","गाई/भैंसी","छुट्टै सफा ठाउँमा राख्नुहोस्, सफा पानी र नरम घाँस दिनुहोस्। थुन सुन्निए/दूधमा रगत भए थुनेलो हुन सक्छ — दूध निचोरेर फाल्नुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्। मुख/खुट्टामा घाउ र र्‍याल भए FMD शङ्का — अरूबाट छुट्टै राख्नुहोस्।"],
+ [["ram","sheep","goat","ibex"],"बाख्रा","बाख्रा","छुट्टै राखी सफा पानी, नरम घाँस दिनुहोस्। पेट फुले (ढाडिएको) भए खाना रोक्नुहोस्, बिस्तारै हिँडाउनुहोस्, तुरुन्त भेटेरिनरी खबर गर्नुहोस्। पखाला भए जीवनजल/नुन-चिनी पानी थोरै-थोरै दिनुहोस्।"],
+ [["hen","cock","rooster","chicken","duck","goose","partridge"],"कुखुरा","कुखुरा","बिरामी कुखुरा तुरुन्त छुट्टै राख्नुहोस्, सफा पानी दिनुहोस्, खोर सफा र हावा लाग्ने बनाउनुहोस्। धेरै मरे/घाँटी बाङ्गो भए रानीखेत शङ्का — भेटेरिनरीलाई तुरुन्त खबर गर्नुहोस्, मरेका गाड्नुहोस्।"],
+ [["hog","pig","boar"],"सुँगुर","सुँगुर","छुट्टै खोरमा सफा पानी र नरम खाना दिनुहोस्। ज्वरो, छालामा रातो दाग वा खाना नखाए भेटेरिनरी तुरुन्त बोलाउनुहोस्।"],
+ [["horse","sorrel","muzzle","donkey","mule"],"घोडा","घोडा","आराम दिनुहोस्, सफा पानी थोरै-थोरै दिनुहोस्। पेट दुखे (लड्ने/पसिना) भए खाना रोक्नुहोस्, बिस्तारै हिँडाउनुहोस्, तुरुन्त भेटेरिनरी बोलाउनुहोस्।"],
+ [["dog","pointer","retriever","shepherd","terrier","hound","spaniel","collie","chow"],"कुकुर","कुकुर","छुट्टै सफा ठाउँ, सफा पानी दिनुहोस्। छाला चिलाउने/रौं झरे लुतो हुन सक्छ — नुहाइदिएर सफा राख्नुहोस्, आफैँ औषधि नलगाउनुहोस्। र्‍याल बग्ने/टोक्ने भए नछुनुहोस्, तुरुन्त भेटेरिनरी खबर गर्नुहोस् (रेबिज खतरा)।"],
+ [["cat"],"बिरालो","कुकुर","छुट्टै सफा ठाउँ, सफा पानी दिनुहोस्। घाउ भए सफा पानीले धोएर छोप्नुहोस्, खाना नखाए भेटेरिनरी देखाउनुहोस्।"]];
+function aiSpecies(label){const l=(label||"").toLowerCase();
+ for(const s of AI_SPECIES)if(s[0].some(w=>l.includes(w)))return s;
+ return null;}
 function openDisease(){
  openPage("फोटोबाट रोग — फोटो हाल्नुहोस्, रोग र उपचार आफैँ देखिन्छ",`
  <div class="notice">फोटो खिच्नुहोस् वा अपलोड गर्नुहोस् — रोग र
@@ -100945,6 +101018,7 @@ function openDisease(){
  <div id="dPreview"></div>
  <div id="dOut"></div>
 `);
+ preloadAiDisease();
  $("dCamBtn").onclick=()=>$("dPhoto").click();
  $("dUpBtn").onclick=()=>$("dUpload").click();
  const onDiseasePhoto=async(input)=>{const f=input.files[0];if(!f)return;
@@ -100959,17 +101033,20 @@ function openDisease(){
   try{
    const a=await analyzeDiseasePhotoAI(dataUrl,
     t=>{$("dOut").innerHTML='<p class="muted">'+esc(t)+'</p>';});
-   if(a.animal){
+   if(a.animal){const sp=aiSpecies(a.animalLabel);
+    const spName=sp?sp[1]:"जनावर";const spAid=sp?sp[3]:
+     "बिरामी जनावर छुट्टै राख्नुहोस्, सफा पानी र नरम खाना दिनुहोस्, घाउ भए सफा पानीले धोएर छोप्नुहोस्।";
+    const host=sp?sp[2]:"गाई/भैंसी";
     $("dOut").innerHTML=`<div class="notice">🐄 AI ले यो
-     <strong>जनावर</strong>को फोटो चिन्यो (${esc(a.animalLabel)},
-     ${neNum(a.animalPct)}%)। जनावरको रोग चिन्ने AI अहिले छैन —
-     गलत रोग देखाउँदैनौँ।</div>
-     <div class="dcard"><h3>🩹 प्राथमिक उपचार (सामान्य)</h3>
-     <p>बिरामी जनावर छुट्टै राख्नुहोस्, सफा पानी र नरम खाना दिनुहोस्,
-     घाउ भए सफा पानीले धोएर छोप्नुहोस्, ज्वरो/खाना नखाए तुरुन्त
-     भेटेरिनरी/पशु सेवा केन्द्रमा खबर गर्नुहोस्। आफैँ औषधि नदिनुहोस्।</p></div>
-     <div class="row"><button class="btn secondary"
-      onclick="openDiseaseGuide()">🌿 सबै रोग उपचार हेर्नुहोस्</button></div>`;
+     <strong>${esc(spName)}</strong>को फोटो चिन्यो
+     (${neNum(a.animalPct)}% विश्वास)। जनावरको रोग ठ्याक्कै चिन्ने
+     AI अहिले छैन — गलत रोग देखाउँदैनौँ, तर तल प्राथमिक उपचार छ।</div>
+     <div class="dcard"><h3>🩹 ${esc(spName)} — प्राथमिक उपचार</h3>
+     <p>${esc(spAid)}</p>
+     <p>⚠️ ज्वरो, खाना नखाने, सास फेर्न गाह्रो वा धेरै बिरामी भए
+     तुरुन्त भेटेरिनरी/पशु सेवा केन्द्रमा खबर गर्नुहोस्। आफैँ औषधि नदिनुहोस्।</p></div>
+     <div class="row"><button class="btn" onclick="openDiseaseGuide('${host}')">🌿 ${esc(spName)}का रोग उपचार हेर्नुहोस्</button>
+     <button class="btn secondary" onclick="openInfo(12)">🏥 सरकारी भेटेरिनरी</button></div>`;
    }else if(!a.results.length||a.results[0].pct<25){
     $("dOut").innerHTML=`<div class="notice">AI ले यो फोटोबाट रोग
      पक्का चिन्न सकेन। रोग लागेको <strong>पात</strong> नजिकबाट,
