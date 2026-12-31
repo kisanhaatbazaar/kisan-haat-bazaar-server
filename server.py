@@ -100858,18 +100858,36 @@ const PLANT_HOSTS=["धान","मकै","गोलभेँडा","आलु
 function analyzeDiseasePhoto(img){
  const c=document.createElement("canvas");c.width=96;c.height=96;
  const ctx=c.getContext("2d");
- // Center crop (middle 64%): the diseased part is usually centred;
- // edges are mostly background (soil/sky/hands) and skew colours.
+ // Center crop (middle 50%): the diseased part is usually centred;
+ // edges are mostly background (grass/soil/sky) and skew colours.
  const iw=img.naturalWidth||img.width,ih=img.naturalHeight||img.height;
- const cw=iw*0.64,ch=ih*0.64;
+ const cw=iw*0.5,ch=ih*0.5;
  ctx.drawImage(img,(iw-cw)/2,(ih-ch)/2,cw,ch,0,0,96,96);
  let data;try{data=ctx.getImageData(0,0,96,96).data;}catch(e){return null;}
- const n={green:0,yellow:0,white:0,brown:0,red:0,orange:0,dark:0,grey:0};
+ const n={green:0,yellow:0,white:0,brown:0,red:0,orange:0,dark:0,grey:0,
+  greenHue:0,yellowGreen:0,orangeSat:0,redSat:0,pinkSkin:0,brownFur:0,
+  greyWhite:0,hiSat:0};
  let total=0;
  for(let i=0;i<data.length;i+=16){
   const r=data[i],g=data[i+1],b=data[i+2];total++;
   const mx=Math.max(r,g,b),mn=Math.min(r,g,b);
   const sat=mx?((mx-mn)/mx):0;
+  // Hue buckets (independent): leaf/fruit colour vs skin/fur colour.
+  // Old bug: only "green>=16%" meant plant, so banana/orange/tomato/cow/
+  // chicken/pig all fell into the animal pool, where dog mange (the only
+  // strong skin+spot tags) always won. Now plant and animal scores compete.
+  let hue=0;const d=mx-mn;
+  if(d){if(mx===r)hue=((g-b)/d)%6;else if(mx===g)hue=(b-r)/d+2;
+   else hue=(r-g)/d+4;hue*=60;if(hue<0)hue+=360;}
+  const val=mx/255;
+  if(hue>=70&&hue<=170&&sat>0.15&&val>0.12)n.greenHue++;
+  if(hue>=40&&hue<70&&sat>0.2&&val>0.15)n.yellowGreen++;
+  if(hue>=25&&hue<45&&sat>0.45&&val>0.4)n.orangeSat++;
+  if((hue<18||hue>335)&&sat>0.4&&val>0.25)n.redSat++;
+  if(hue>=5&&hue<35&&sat>0.12&&sat<0.45&&val>0.45&&r>g&&g>b)n.pinkSkin++;
+  if(hue>=10&&hue<45&&sat>0.2&&sat<0.65&&val>0.15&&val<0.65)n.brownFur++;
+  if(sat<0.15&&val>=0.55)n.greyWhite++;
+  if(sat>0.5)n.hiSat++;
   if(mx<55)n.dark++;
   else if(g>r+18&&g>b+10&&g>60)n.green++;
   else if(r>140&&g>110&&b<115&&r>=g-25)n.yellow++;
@@ -100881,7 +100899,11 @@ function analyzeDiseasePhoto(img){
  }
  const f={};for(const k in n)f[k]=total?n[k]/total:0;
  const clamp=v=>Math.max(0,Math.min(1,v));
- const plant=f.green>=0.16||(f.green+f.yellow>=0.3&&f.green>=0.07);
+ const greenYellow=f.greenHue+f.yellowGreen;
+ const fruitSat=f.orangeSat+f.redSat;
+ const plantScore=f.greenHue*1.7+f.yellowGreen*1.25+fruitSat*0.9;
+ const animalScore=f.pinkSkin*1.25+f.brownFur*0.9+f.greyWhite*0.55+f.dark*0.25;
+ const plant=plantScore>=animalScore;
  const signals={
   yellow:clamp(f.yellow*3.2),
   spot:clamp((f.brown+f.dark+f.orange)*2.4),
@@ -100889,8 +100911,8 @@ function analyzeDiseasePhoto(img){
   rot:clamp((f.brown+f.dark)*1.9),
   hole:clamp(f.dark*3.2),
   wilt:clamp(f.yellow*1.6+f.brown*0.8),
-  skin:clamp(f.red*3.4+f.brown*0.5),
-  mouth_foot:clamp(f.red*2.2),
+  skin:clamp(f.pinkSkin*2.0+f.red*1.6),
+  mouth_foot:clamp(f.red*2.2+f.pinkSkin*0.8),
   insect:clamp(f.dark*0.8),
   // extra colour patterns: white powder on green, yellow mosaic,
   // black spots, orange rust pustules, pale/grey scab
@@ -100900,7 +100922,10 @@ function analyzeDiseasePhoto(img){
   rust:clamp(f.orange*3.4),
   scab:clamp(f.grey*2.4+f.brown*0.7),
   curl:clamp(f.yellow*0.7),stunted:0,
-  animal_fever:0,animal_diarrhea:0,milk:0,breathing:0,death:0};
+  animal_fever:clamp(f.red*0.9+f.pinkSkin*0.5+f.brownFur*0.4),
+  animal_diarrhea:clamp(f.brown*0.9),milk:clamp(f.white*1.6),
+  breathing:clamp(f.grey*0.6+f.red*0.5),
+  death:clamp(f.dark*0.6+f.brownFur*0.3+f.red*0.3)};
  const quality=(f.dark>0.55)?"फोटो अँध्यारो छ — उज्यालोमा नजिकबाट खिचे नतिजा राम्रो हुन्छ।"
   :(f.white>0.6)?"फोटो धेरै उज्यालो/सेतो छ — रोग लागेको ठाउँ नजिकबाट खिच्नुहोस्।":"";
  const colors=[];
@@ -100910,12 +100935,31 @@ function analyzeDiseasePhoto(img){
  if(f.white>0.04)colors.push("सेतो "+neNum(Math.round(f.white*100))+"%");
  if(f.red>0.03)colors.push("रातो छाला/घाउ "+neNum(Math.round(f.red*100))+"%");
  if(f.orange>0.03)colors.push("रातो-खैरो (सिन्दुरे) "+neNum(Math.round(f.orange*100))+"%");
- const pool=DISEASES.filter(d=>plant?PLANT_HOSTS.includes(d.host)
-  :!PLANT_HOSTS.includes(d.host));
- const ranked=pool.map(d=>{
+ // Host weights: dog only wins for dog-like photos (much hairless
+ // pink/grey skin, low saturation); pig/chicken/horse have their own
+ // colour signs. Otherwise common livestock (cow/buffalo) ranks first.
+ const dogLike=f.pinkSkin>=0.32&&f.greyWhite>=0.07&&f.hiSat<0.3;
+ const pigLike=f.pinkSkin>=0.45&&f.greyWhite<0.07;
+ const chickenLike=f.hiSat>=0.5&&f.redSat>=0.07&&greenYellow<0.12;
+ const fruitLike=fruitSat>=0.3||(f.yellowGreen>=0.4&&f.greenHue<0.1)
+  ||(f.redSat>=0.1&&f.greyWhite<0.12&&!chickenLike);
+ const hw={"गाई/भैंसी":1.0,"बाख्रा":0.8,"कुखुरा":0.75,"सुँगुर":0.7,
+  "घोडा":0.55,"कुकुर":0.3};
+ if(f.greyWhite>=0.2)hw["गाई/भैंसी"]=1.15;
+ if(f.brownFur>=0.35)hw["घोडा"]=4.5;
+ if(dogLike)Object.assign(hw,{"कुकुर":1.6,"गाई/भैंसी":0.5,"सुँगुर":0.5,"कुखुरा":0.5});
+ if(pigLike)Object.assign(hw,{"सुँगुर":2.4,"कुकुर":0.35,"गाई/भैंसी":0.4});
+ if(chickenLike)Object.assign(hw,{"कुखुरा":3.4,"गाई/भैंसी":0.35,"कुकुर":0.25});
+ if(fruitLike)Object.assign(hw,{"फलफूल":1.9,"गोलभेँडा":1.7,"खुर्सानी":1.4,
+  "धान":0.55,"मकै":0.6,"गाई/भैंसी":0.55,"कुकुर":0.25});
+ const tot=plantScore+animalScore+1e-9;
+ const wp=plantScore/tot,wa=animalScore/tot;
+ const ranked=DISEASES.map(d=>{
    const sum=d.tags.reduce((a,t)=>a+(signals[t]||0),0);
-   const score=sum/Math.sqrt(Math.max(1,d.tags.length));
-   return {d,pct:Math.min(92,Math.round(score*58))};})
+   const poolw=PLANT_HOSTS.includes(d.host)?wp:wa;
+   const score=sum/Math.sqrt(Math.max(1,d.tags.length))
+    *(0.08+0.92*poolw*poolw)*(hw[d.host]||1);
+   return {d,pct:Math.min(85,Math.round(score*50))};})
   .filter(x=>x.pct>=8).sort((a,b)=>b.pct-a.pct).slice(0,4);
  return {plant,colors,ranked,quality};}
 function openDisease(){
